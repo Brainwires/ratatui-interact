@@ -771,3 +771,161 @@ mod tests {
         // Should not panic
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{Step, StepDisplay, StepDisplayState, StepStatus};
+    use crate::events::is_left_click;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct StepDisplayIngredient {
+        state: RefCell<StepDisplayState>,
+    }
+
+    impl StepDisplayIngredient {
+        pub fn new() -> Self {
+            let steps = vec![
+                Step::new("Build project").with_sub_steps(vec!["Compile", "Link", "Package"]),
+                Step::new("Run tests").with_sub_steps(vec!["Unit tests", "Integration tests"]),
+                Step::new("Deploy"),
+            ];
+            let mut state = StepDisplayState::new(steps);
+            state.start_step(0);
+            state.complete_sub_step(0, 0);
+            state.add_output(0, "Compiling crate ratatui-interact...");
+            Self {
+                state: RefCell::new(state),
+            }
+        }
+    }
+
+    impl Default for StepDisplayIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for StepDisplayIngredient {
+        fn group(&self) -> &str {
+            "Viewer"
+        }
+
+        fn name(&self) -> &str {
+            "StepDisplay"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::step_display"
+        }
+
+        fn description(&self) -> &str {
+            "Multi-step progress display with expandable sub-steps and per-step output areas"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "steps",
+                    ty: "Vec<Step>",
+                    description: "Ordered steps with optional sub-steps and output lines",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "StepDisplayStyle",
+                    description: "Border colors and maximum visible output lines",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            StepDisplay::new(&state).render(area, buf);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            if code != KeyCode::Enter {
+                return false;
+            }
+            let mut state = self.state.borrow_mut();
+            let idx = state.current_step();
+            if idx >= state.steps.len() {
+                return false;
+            }
+            match state.steps[idx].status {
+                StepStatus::Pending => state.start_step(idx),
+                StepStatus::Running => state.complete_step(idx),
+                _ => {}
+            }
+            true
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            if !area.contains(Position::new(event.column, event.row)) {
+                return false;
+            }
+            let mut state = self.state.borrow_mut();
+            let idx = state.current_step();
+            state.toggle_expanded(idx);
+            true
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(StepDisplayIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::step_display"
+            );
+        }
+
+        #[test]
+        fn render_should_draw_step_names_when_rendered() {
+            let sample = StepDisplayIngredient::new();
+            let area = Rect::new(0, 0, 60, 20);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            let mut content = String::new();
+            for y in 0..area.height {
+                for x in 0..area.width {
+                    content.push_str(buf[(x, y)].symbol());
+                }
+            }
+            assert!(content.contains("Step 1"));
+            assert!(content.contains("Build project"));
+            assert!(content.contains("Deploy"));
+        }
+
+        #[test]
+        fn handle_key_should_advance_current_step_when_enter_pressed() {
+            let mut sample = StepDisplayIngredient::new();
+            assert_eq!(sample.state.borrow().steps[0].status, StepStatus::Running);
+            assert!(sample.handle_key(KeyCode::Enter));
+            assert_eq!(sample.state.borrow().steps[0].status, StepStatus::Completed);
+            assert!(sample.handle_key(KeyCode::Enter));
+            assert_eq!(sample.state.borrow().steps[1].status, StepStatus::Running);
+            assert!(!sample.handle_key(KeyCode::Char('a')));
+        }
+    }
+}

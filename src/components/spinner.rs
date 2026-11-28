@@ -643,3 +643,146 @@ mod tests {
         // Should not panic on empty area
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{Spinner, SpinnerFrames, SpinnerState, SpinnerStyle};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct SpinnerIngredient {
+        label: &'static str,
+        state: RefCell<SpinnerState>,
+        style: SpinnerStyle,
+        pub props: [PropInfo; 3],
+    }
+
+    impl SpinnerIngredient {
+        pub fn new() -> Self {
+            Self {
+                label: "Loading...",
+                state: RefCell::new(SpinnerState::new()),
+                style: SpinnerStyle::new(SpinnerFrames::Dots),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for SpinnerIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for SpinnerIngredient {
+        fn group(&self) -> &str {
+            "Display"
+        }
+
+        fn name(&self) -> &str {
+            "Spinner"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::spinner"
+        }
+
+        fn description(&self) -> &str {
+            "Animated spinner with braille dot frames and an optional label"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let frame_count = self.style.frames.frames().len();
+            self.state.borrow_mut().tick_with_frames(frame_count);
+            let state = self.state.borrow();
+            Spinner::new(&state)
+                .label(self.label)
+                .frames(self.style.frames)
+                .style(self.style.clone())
+                .render(area, buf);
+        }
+
+        fn animated(&self) -> bool {
+            true
+        }
+    }
+
+    fn props() -> [PropInfo; 3] {
+        [
+            PropInfo {
+                name: "label",
+                ty: "&str",
+                description: "Optional label text shown next to the spinner",
+            },
+            PropInfo {
+                name: "frames",
+                ty: "SpinnerFrames",
+                description: "Spinner frame set (Dots, Braille, Line, ...)",
+            },
+            PropInfo {
+                name: "style",
+                ty: "SpinnerStyle",
+                description: "Spinner and label colors, label position and separator",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(SpinnerIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::spinner"
+            );
+        }
+
+        #[test]
+        fn animated_should_be_true_when_ingredient_is_spinner() {
+            let sample = SpinnerIngredient::new();
+            assert!(sample.animated());
+        }
+
+        #[test]
+        fn render_should_draw_first_frame_and_label_when_area_fits() {
+            let sample = SpinnerIngredient::new();
+            let area = Rect::new(0, 0, 20, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "⠋");
+            let row: String = (0..area.width)
+                .map(|x| buf[(x, 0)].symbol().to_string())
+                .collect();
+            assert!(row.contains("Loading..."));
+        }
+
+        #[test]
+        fn render_should_advance_frame_when_interval_elapsed() {
+            let sample = SpinnerIngredient::new();
+            sample.state.borrow_mut().set_interval(0);
+            let area = Rect::new(0, 0, 20, 1);
+            let mut buf = Buffer::empty(area);
+            // First render initializes the tick clock without advancing
+            sample.render(area, &mut buf);
+            assert_eq!(sample.state.borrow().frame, 0);
+            // Second render with a zero interval advances the frame
+            sample.render(area, &mut buf);
+            assert!(sample.state.borrow().frame > 0);
+        }
+    }
+}

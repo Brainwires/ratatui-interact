@@ -1774,3 +1774,249 @@ mod tests {
         assert!(!state.has_open_submenu());
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{
+        ContextMenu, ContextMenuAction, ContextMenuItem, ContextMenuState, ContextMenuStyle,
+        handle_context_menu_key, handle_context_menu_mouse, is_context_menu_trigger,
+    };
+    use crate::events::{is_left_click, is_mouse_move};
+    use crate::traits::ClickRegion;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    /// Render a frame-based component into a buffer via a TestBackend-backed Terminal.
+    fn render_via_frame(area: Rect, buf: &mut Buffer, draw: impl FnOnce(&mut ratatui::Frame)) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let backend = ratatui::backend::TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).expect("test backend");
+        terminal.draw(|frame| draw(frame)).expect("draw");
+        let src = terminal.backend().buffer();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                buf[(area.x + x, area.y + y)] = src[(x, y)].clone();
+            }
+        }
+    }
+
+    pub struct ContextMenuIngredient {
+        items: Vec<ContextMenuItem>,
+        state: RefCell<ContextMenuState>,
+        menu_area: RefCell<Rect>,
+        regions: RefCell<Vec<ClickRegion<ContextMenuAction>>>,
+    }
+
+    impl ContextMenuIngredient {
+        pub fn new() -> Self {
+            let items = vec![
+                ContextMenuItem::action("copy", "Copy").shortcut("Ctrl+C"),
+                ContextMenuItem::action("paste", "Paste").shortcut("Ctrl+V"),
+                ContextMenuItem::separator(),
+                ContextMenuItem::submenu(
+                    "Share",
+                    vec![
+                        ContextMenuItem::action("email", "Email").shortcut("Ctrl+E"),
+                        ContextMenuItem::action("link", "Copy Link"),
+                    ],
+                ),
+                ContextMenuItem::action("delete", "Delete").icon("🗑"),
+            ];
+            Self {
+                items,
+                state: RefCell::new(ContextMenuState::new()),
+                menu_area: RefCell::new(Rect::new(0, 0, 0, 0)),
+                regions: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Default for ContextMenuIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for ContextMenuIngredient {
+        fn group(&self) -> &str {
+            "Interactive"
+        }
+
+        fn name(&self) -> &str {
+            "ContextMenu"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::context_menu"
+        }
+
+        fn description(&self) -> &str {
+            "Right-click popup menu with actions, shortcuts, separators and submenus"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "items",
+                    ty: "&[ContextMenuItem]",
+                    description: "Actions, separators and nested submenus shown in the popup",
+                },
+                PropInfo {
+                    name: "state",
+                    ty: "ContextMenuState",
+                    description: "Open flag, anchor position, highlight index and submenu state",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "ContextMenuStyle",
+                    description: "Colors, width bounds, separator char and submenu indicator",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let screen = Rect::new(0, 0, area.width, area.height);
+            let state = self.state.borrow();
+            let menu = ContextMenu::new(&self.items, &state).style(ContextMenuStyle::default());
+            render_via_frame(area, buf, |frame| {
+                let (menu_area, regions) = menu.render_stateful(frame, screen);
+                *self.menu_area.borrow_mut() = menu_area;
+                *self.regions.borrow_mut() = regions;
+            });
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            let mut state = self.state.borrow_mut();
+            handle_context_menu_key(&key, &mut state, &self.items).is_some()
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            let pos = Position::new(event.column, event.row);
+            if !area.contains(pos) {
+                return false;
+            }
+            if is_context_menu_trigger(&event) {
+                self.state
+                    .borrow_mut()
+                    .open_at(event.column - area.x, event.row - area.y);
+                return true;
+            }
+            if !is_left_click(&event) && !is_mouse_move(&event) {
+                return false;
+            }
+            // Stored menu area and regions are in render-local coordinates,
+            // so translate the absolute terminal position before hit-testing.
+            let local = MouseEvent {
+                kind: event.kind,
+                column: event.column - area.x,
+                row: event.row - area.y,
+                modifiers: event.modifiers,
+            };
+            let mut state = self.state.borrow_mut();
+            let menu_area = *self.menu_area.borrow();
+            let regions = self.regions.borrow();
+            handle_context_menu_mouse(&local, &mut state, menu_area, &regions).is_some()
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(ContextMenuIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+        use ratatui::style::Color;
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        fn right_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Right),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::context_menu"
+            );
+            assert_eq!(samples[0].group(), "Interactive");
+            assert!(samples[0].interactive());
+        }
+
+        #[test]
+        fn render_should_draw_menu_items_when_opened_with_right_click() {
+            let mut sample = ContextMenuIngredient::new();
+            let area = Rect::new(0, 0, 40, 12);
+            let mut buf = Buffer::empty(area);
+
+            // Closed menu draws nothing
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(10, 3)].symbol(), " ");
+
+            // Right-click at (10, 3) opens the menu there
+            assert!(sample.handle_mouse(right_click(10, 3), area));
+            assert!(sample.state.borrow().is_open);
+
+            sample.render(area, &mut buf);
+            // Menu area is (10, 3, 19, 7): border, first item "Copy" (highlighted),
+            // separator on row 6, icon item "Delete" on row 8.
+            assert_eq!(buf[(10, 3)].symbol(), "┌");
+            assert_eq!(buf[(12, 4)].symbol(), "C");
+            assert_eq!(buf[(12, 4)].bg, Color::Rgb(60, 100, 180));
+            assert_eq!(buf[(11, 6)].symbol(), "─");
+            assert_eq!(buf[(14, 8)].symbol(), "D");
+        }
+
+        #[test]
+        fn handle_mouse_should_select_item_and_close_menu_when_left_click_on_item() {
+            let mut sample = ContextMenuIngredient::new();
+            let area = Rect::new(0, 0, 40, 12);
+            let mut buf = Buffer::empty(area);
+
+            assert!(sample.handle_mouse(right_click(10, 3), area));
+            sample.render(area, &mut buf);
+
+            // Left click on the "Copy" row selects it and closes the menu
+            assert!(sample.handle_mouse(left_click(12, 4), area));
+            assert!(!sample.state.borrow().is_open);
+
+            // Re-open and navigate with keys: Down skips nothing, second Down
+            // skips the separator, Esc closes.
+            assert!(sample.handle_mouse(right_click(10, 3), area));
+            sample.render(area, &mut buf);
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().highlighted_index, 1);
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().highlighted_index, 3);
+            assert!(sample.handle_key(KeyCode::Esc));
+            assert!(!sample.state.borrow().is_open);
+            assert!(!sample.handle_key(KeyCode::Char('x')));
+        }
+    }
+}

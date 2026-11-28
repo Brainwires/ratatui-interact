@@ -995,3 +995,289 @@ mod tests {
         assert_eq!(height, 14);
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{Accordion, AccordionMode, AccordionState, AccordionStyle};
+    use crate::events::is_left_click;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::style::{Color, Modifier, Style};
+    use ratatui::text::Line;
+    use ratatui::widgets::{Paragraph, Widget};
+    use tui_pantry::{Ingredient, PropInfo};
+
+    #[derive(Debug)]
+    struct FaqItem {
+        id: String,
+        question: String,
+        answer: String,
+    }
+
+    pub struct AccordionIngredient {
+        items: Vec<FaqItem>,
+        state: AccordionState,
+        content_heights: Vec<u16>,
+    }
+
+    struct ItemAreas(Vec<Rect>);
+
+    impl ItemAreas {
+        /// Returns the index of the header under the mouse, if any.
+        fn hit(&self, event: &MouseEvent) -> Option<usize> {
+            let pos = Position::new(event.column, event.row);
+            self.0.iter().position(|r| r.contains(pos))
+        }
+    }
+
+    impl AccordionIngredient {
+        pub fn new() -> Self {
+            let items = vec![
+                FaqItem {
+                    id: "1".into(),
+                    question: "What is ratatui?".into(),
+                    answer: "A Rust library for building\nrich terminal UIs and dashboards.".into(),
+                },
+                FaqItem {
+                    id: "2".into(),
+                    question: "How do I install it?".into(),
+                    answer: "Add it to your Cargo.toml.\nThen use `ratatui::prelude::*;`.".into(),
+                },
+                FaqItem {
+                    id: "3".into(),
+                    question: "Where are the docs?".into(),
+                    answer: "Online at https://docs.rs/ratatui\nand on GitHub at ratatui/ratatui."
+                        .into(),
+                },
+                FaqItem {
+                    id: "4".into(),
+                    question: "Is it production ready?".into(),
+                    answer: "Yes. It is actively maintained\nand used in many production apps."
+                        .into(),
+                },
+            ];
+            let content_heights = items
+                .iter()
+                .map(|item| item.answer.lines().count() as u16)
+                .collect();
+            let state = AccordionState::new(items.len())
+                .with_mode(AccordionMode::Single)
+                .with_expanded(vec!["1".into()]);
+            Self {
+                items,
+                state,
+                content_heights,
+            }
+        }
+
+        fn calculate_areas(&self, area: Rect) -> ItemAreas {
+            let mut item_areas = Vec::with_capacity(self.items.len());
+            let mut y = area.y;
+            for (idx, item) in self.items.iter().enumerate() {
+                item_areas.push(Rect::new(area.x, y, area.width, 1));
+                y += 1;
+                if self.state.is_expanded(&item.id) {
+                    y += self.content_heights[idx];
+                }
+            }
+            ItemAreas(item_areas)
+        }
+    }
+
+    fn demo_style() -> AccordionStyle {
+        AccordionStyle::default()
+            .header_focused_style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .content_style(Style::default().fg(Color::Gray))
+            .content_indent(2)
+    }
+
+    impl Default for AccordionIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for AccordionIngredient {
+        fn group(&self) -> &str {
+            "Interactive"
+        }
+
+        fn name(&self) -> &str {
+            "Accordion"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::accordion"
+        }
+
+        fn description(&self) -> &str {
+            "Collapsible single-expand FAQ panel with keyboard and mouse navigation"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "items",
+                    ty: "&[FaqItem]",
+                    description: "List of collapsible sections",
+                },
+                PropInfo {
+                    name: "mode",
+                    ty: "AccordionMode",
+                    description: "Single or multiple expand mode",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            Accordion::new(&self.items, &self.state)
+                .id_fn(|item, _| item.id.clone())
+                .render_header(|item, _, _| Line::raw(item.question.clone()))
+                .render_content(|item, _, area, buf| {
+                    Paragraph::new(item.answer.as_str())
+                        .style(Style::default().fg(Color::Gray))
+                        .render(area, buf);
+                })
+                .content_heights(&self.content_heights)
+                .style(demo_style())
+                .render(area, buf);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            match code {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.state.focus_prev();
+                    true
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.state.focus_next();
+                    true
+                }
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    let id = self
+                        .items
+                        .get(self.state.focused_index)
+                        .map(|item| item.id.clone())
+                        .unwrap_or_default();
+                    self.state.toggle(&id);
+                    true
+                }
+                KeyCode::Home => {
+                    self.state.focus(0);
+                    true
+                }
+                KeyCode::End => {
+                    if self.state.total_items > 0 {
+                        self.state.focus(self.state.total_items - 1);
+                    }
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let areas = self.calculate_areas(area);
+            if let Some(idx) = areas.hit(&event) {
+                self.state.focus(idx);
+                self.state.toggle(&self.items[idx].id);
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(AccordionIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+        fn mouse(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row: row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn test_new_single_mode_with_first_expanded() {
+            let ing = AccordionIngredient::new();
+            assert_eq!(ing.items.len(), 4);
+            assert_eq!(ing.state.mode, AccordionMode::Single);
+            assert!(ing.state.is_expanded("1"));
+            assert_eq!(ing.state.total_items, 4);
+        }
+
+        #[test]
+        fn test_handle_key_navigation() {
+            let mut ing = AccordionIngredient::new();
+            assert!(ing.handle_key(KeyCode::Down));
+            assert_eq!(ing.state.focused_index, 1);
+            assert!(ing.handle_key(KeyCode::Up));
+            assert_eq!(ing.state.focused_index, 0);
+            assert!(ing.handle_key(KeyCode::Home));
+            assert_eq!(ing.state.focused_index, 0);
+            assert!(ing.handle_key(KeyCode::End));
+            assert_eq!(ing.state.focused_index, 3);
+        }
+
+        #[test]
+        fn test_handle_key_toggle_single_mode() {
+            let mut ing = AccordionIngredient::new();
+            assert!(ing.handle_key(KeyCode::End));
+            assert!(ing.handle_key(KeyCode::Enter));
+            assert!(ing.state.is_expanded("4"));
+            assert!(!ing.state.is_expanded("1"));
+        }
+
+        #[test]
+        fn test_handle_key_unconsumed() {
+            let mut ing = AccordionIngredient::new();
+            assert!(!ing.handle_key(KeyCode::Char('a')));
+        }
+
+        #[test]
+        fn test_handle_mouse_toggles_header() {
+            let mut ing = AccordionIngredient::new();
+            // Click first header (row 0) -> collapses item "1".
+            assert!(ing.handle_mouse(mouse(2, 0), Rect::new(0, 0, 40, 20)));
+            assert!(!ing.state.is_expanded("1"));
+            assert_eq!(ing.state.focused_index, 0);
+            // Item "1" is now collapsed, so the second header sits at row 1.
+            assert!(ing.handle_mouse(mouse(2, 1), Rect::new(0, 0, 40, 20)));
+            assert_eq!(ing.state.focused_index, 1);
+            assert!(ing.state.is_expanded("2"));
+        }
+
+        #[test]
+        fn test_handle_mouse_requires_left_click() {
+            let mut ing = AccordionIngredient::new();
+            let right_click = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Right),
+                column: 2,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert!(!ing.handle_mouse(right_click, Rect::new(0, 0, 40, 20)));
+        }
+    }
+}

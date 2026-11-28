@@ -1,0 +1,35 @@
+[config]
+theme = "dark"
+
+[ingredients]
+source = "ratatui_interact"
+modules = [
+    "components::input",
+    "components::accordion",
+    "components::animated_text",
+    "components::paragraph_ext",
+    "components::progress",
+    "components::toast",
+    "components::toast_stack",
+    "components::mouse_pointer",
+    "components::spinner",
+    "components::marquee",
+    "components::checkbox",
+    "components::button",
+    "components::breadcrumb",
+    "components::select",
+    "components::scrollable_content",
+    "components::list_picker",
+    "components::tree_view",
+    "components::step_display",
+    "components::log_viewer",
+    "components::diff_viewer",
+    "components::file_explorer",
+    "components::tab_view",
+    "components::split_pane",
+    "components::context_menu",
+    "components::menu_bar",
+    "components::hotkey_dialog",
+    "components::container",
+    "components::textarea"
+]

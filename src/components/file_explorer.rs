@@ -1039,3 +1039,236 @@ mod tests {
         // Should not panic
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{EntryType, FileEntry, FileExplorer, FileExplorerMode, FileExplorerState};
+    use crate::events::is_left_click;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct FileExplorerIngredient {
+        state: RefCell<FileExplorerState>,
+        area: RefCell<Rect>,
+    }
+
+    impl FileExplorerIngredient {
+        pub fn new() -> Self {
+            let mut state = FileExplorerState::new(PathBuf::from("/demo"));
+            state.entries = vec![
+                FileEntry::parent_dir(PathBuf::from("/")),
+                FileEntry::new("src", PathBuf::from("/demo/src"), EntryType::Directory),
+                FileEntry::new(
+                    "main.rs",
+                    PathBuf::from("/demo/src/main.rs"),
+                    EntryType::File {
+                        extension: Some("rs".into()),
+                        size: 2048,
+                    },
+                ),
+                FileEntry::new(
+                    "Cargo.toml",
+                    PathBuf::from("/demo/Cargo.toml"),
+                    EntryType::File {
+                        extension: Some("toml".into()),
+                        size: 512,
+                    },
+                ),
+                FileEntry::new(
+                    "README.md",
+                    PathBuf::from("/demo/README.md"),
+                    EntryType::File {
+                        extension: Some("md".into()),
+                        size: 1024,
+                    },
+                ),
+            ];
+            Self {
+                state: RefCell::new(state),
+                area: RefCell::new(Rect::new(0, 0, 0, 0)),
+            }
+        }
+    }
+
+    impl Default for FileExplorerIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for FileExplorerIngredient {
+        fn group(&self) -> &str {
+            "Navigation"
+        }
+
+        fn name(&self) -> &str {
+            "FileExplorer"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::file_explorer"
+        }
+
+        fn description(&self) -> &str {
+            "File browser with directory navigation, file type icons and multi-selection"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "state",
+                    ty: "FileExplorerState",
+                    description: "Current directory, entries, cursor, scroll offset, selection and search filter",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "FileExplorerStyle",
+                    description: "Border, cursor and directory styles, per-extension file colors, icons and checkbox glyphs",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            FileExplorer::new(&state).render(area, buf);
+            drop(state);
+            *self.area.borrow_mut() = area;
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let viewport = self.area.borrow().height.saturating_sub(5).max(1) as usize;
+            let mut state = self.state.borrow_mut();
+            match code {
+                KeyCode::Up => {
+                    state.cursor_up();
+                    state.ensure_visible(viewport);
+                }
+                KeyCode::Down => {
+                    state.cursor_down();
+                    state.ensure_visible(viewport);
+                }
+                KeyCode::Enter => {
+                    if state.mode == FileExplorerMode::Search {
+                        state.mode = FileExplorerMode::Browse;
+                    } else {
+                        state.toggle_selection();
+                    }
+                }
+                KeyCode::Backspace => {
+                    if state.mode == FileExplorerMode::Search {
+                        if state.search_query.pop().is_some() {
+                            state.update_filter();
+                        }
+                    } else {
+                        return false;
+                    }
+                }
+                KeyCode::Char('/') if state.mode != FileExplorerMode::Search => {
+                    state.start_search();
+                }
+                KeyCode::Char(c) if state.mode == FileExplorerMode::Search => {
+                    state.search_query.push(c);
+                    state.update_filter();
+                }
+                _ => return false,
+            }
+            true
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let pos = Position::new(event.column, event.row);
+            if !area.contains(pos) {
+                return false;
+            }
+            let mut state = self.state.borrow_mut();
+            let inner_top = area.y + 1; // skip the block border row
+            if event.row <= inner_top {
+                return false;
+            }
+            let index = (event.row - inner_top) as usize + state.scroll as usize;
+            if index < state.visible_count() {
+                state.cursor_index = index;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(FileExplorerIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::file_explorer"
+            );
+            assert_eq!(samples[0].group(), "Navigation");
+            assert!(samples[0].interactive());
+        }
+
+        #[test]
+        fn render_should_draw_border_title_and_entries_when_rendered() {
+            let sample = FileExplorerIngredient::new();
+            let area = Rect::new(0, 0, 40, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "┌");
+            let top_row: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+            assert!(top_row.contains("/demo"));
+            assert_eq!(buf[(1, 1)].symbol(), ">"); // cursor on first entry
+            assert_eq!(buf[(8, 1)].symbol(), "."); // ".." parent icon
+            assert_eq!(buf[(13, 1)].symbol(), "."); // ".." name
+            assert_eq!(buf[(7, 2)].symbol(), "["); // [DIR] icon of src
+            assert_eq!(buf[(13, 2)].symbol(), "s"); // src name
+            assert_eq!(buf[(3, 3)].symbol(), "["); // [ ] checkbox of main.rs
+            assert_eq!(buf[(13, 3)].symbol(), "m"); // main.rs name
+            let footer_row: String = (0..area.width).map(|x| buf[(x, 8)].symbol()).collect();
+            assert!(footer_row.contains("Move"));
+        }
+
+        #[test]
+        fn handle_key_should_navigate_select_and_filter_when_keys_pressed() {
+            let mut sample = FileExplorerIngredient::new();
+            let area = Rect::new(0, 0, 40, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().cursor_index, 1);
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().cursor_index, 2);
+            assert!(sample.handle_key(KeyCode::Enter)); // toggles main.rs selection
+            assert_eq!(sample.state.borrow().selected_files.len(), 1);
+            assert!(sample.handle_key(KeyCode::Up));
+            assert_eq!(sample.state.borrow().cursor_index, 1);
+            assert!(sample.handle_key(KeyCode::Char('/'))); // enters search mode
+            assert_eq!(sample.state.borrow().mode, FileExplorerMode::Search);
+            assert!(sample.handle_key(KeyCode::Char('m'))); // filters to names with "m"
+            assert_eq!(sample.state.borrow().visible_count(), 3);
+            assert!(sample.handle_key(KeyCode::Backspace)); // clears the query
+            assert!(sample.state.borrow().filtered_indices.is_none());
+            assert!(!sample.handle_key(KeyCode::Esc));
+        }
+    }
+}

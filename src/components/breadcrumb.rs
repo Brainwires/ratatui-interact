@@ -1009,3 +1009,191 @@ mod tests {
         assert!(!region.contains(30, 5));
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{
+        handle_breadcrumb_key, handle_breadcrumb_mouse, Breadcrumb, BreadcrumbAction,
+        BreadcrumbItem, BreadcrumbState, BreadcrumbStyle,
+    };
+    use crate::events::is_left_click;
+    use crate::traits::ClickRegion;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    use ratatui::layout::Rect;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct BreadcrumbIngredient {
+        state: RefCell<BreadcrumbState>,
+        regions: RefCell<Vec<ClickRegion<BreadcrumbAction>>>,
+        style: BreadcrumbStyle,
+    }
+
+    impl BreadcrumbIngredient {
+        pub fn new() -> Self {
+            let items = vec![
+                BreadcrumbItem::new("home", "Home"),
+                BreadcrumbItem::new("docs", "Documents"),
+                BreadcrumbItem::new("projects", "Projects"),
+                BreadcrumbItem::new("src", "src"),
+                BreadcrumbItem::new("breadcrumb", "breadcrumb.rs"),
+            ];
+            let mut state = BreadcrumbState::new(items);
+            state.focused = true;
+            state.select_first();
+            Self {
+                state: RefCell::new(state),
+                regions: RefCell::new(Vec::new()),
+                style: BreadcrumbStyle::chevron(),
+            }
+        }
+    }
+
+    impl Default for BreadcrumbIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for BreadcrumbIngredient {
+        fn group(&self) -> &str {
+            "Navigation"
+        }
+
+        fn name(&self) -> &str {
+            "Breadcrumb - Chevron"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::breadcrumb"
+        }
+
+        fn description(&self) -> &str {
+            "Hierarchical navigation path with ellipsis collapsing and keyboard/mouse selection"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "items",
+                    ty: "Vec<BreadcrumbItem>",
+                    description: "Path items with id, label and enabled flag",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "BreadcrumbStyle",
+                    description: "Separator, ellipsis, collapse and item styles",
+                },
+                PropInfo {
+                    name: "state",
+                    ty: "BreadcrumbState",
+                    description: "Selection, focus and expand state",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            let regions = Breadcrumb::new(&state)
+                .style(self.style.clone())
+                .render_stateful(area, buf);
+            drop(state);
+            *self.regions.borrow_mut() = regions;
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let consumed = matches!(
+                code,
+                KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::Home
+                    | KeyCode::End
+                    | KeyCode::Enter
+                    | KeyCode::Char('h' | 'l' | ' ' | 'e')
+            );
+            if !consumed {
+                return false;
+            }
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            handle_breadcrumb_key(&key, &mut self.state.borrow_mut());
+            true
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, _area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let regions = self.regions.borrow();
+            let action = handle_breadcrumb_mouse(&event, &mut self.state.borrow_mut(), &regions);
+            action.is_some()
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(BreadcrumbIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+        }
+
+        #[test]
+        fn render_should_draw_first_item_label_when_area_fits() {
+            let sample = BreadcrumbIngredient::new();
+            let area = Rect::new(0, 0, 40, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "H");
+        }
+
+        #[test]
+        fn render_should_store_click_regions_when_rendered() {
+            let sample = BreadcrumbIngredient::new();
+            let area = Rect::new(0, 0, 40, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // 5 items collapse to: Home, ellipsis, src, breadcrumb.rs
+            assert_eq!(sample.regions.borrow().len(), 4);
+        }
+
+        #[test]
+        fn handle_key_should_select_next_item_when_right_pressed() {
+            let mut sample = BreadcrumbIngredient::new();
+            assert_eq!(sample.state.borrow().selected_index, Some(0));
+            assert!(sample.handle_key(KeyCode::Right));
+            assert_eq!(sample.state.borrow().selected_index, Some(1));
+        }
+
+        #[test]
+        fn handle_mouse_should_navigate_when_item_region_clicked() {
+            let mut sample = BreadcrumbIngredient::new();
+            let area = Rect::new(0, 0, 40, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // "src" region starts at x = 1 (padding) + 4 (Home) + 3 (sep) + 3 (...) + 3 (sep)
+            assert!(sample.handle_mouse(left_click(15, 0), area));
+            assert_eq!(sample.state.borrow().selected_index, Some(3));
+        }
+    }
+}

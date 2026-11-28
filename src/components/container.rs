@@ -717,3 +717,222 @@ mod tests {
         assert_eq!(DialogFocusTarget::Close, DialogFocusTarget::Close);
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{DialogConfig, DialogState, PopupDialog};
+    use crate::events::is_left_click;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::style::{Color, Style};
+    use ratatui::widgets::Paragraph;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    fn render_via_frame(area: Rect, buf: &mut Buffer, draw: impl FnOnce(&mut ratatui::Frame)) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let backend = ratatui::backend::TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).expect("test backend");
+        terminal.draw(|frame| draw(frame)).expect("draw");
+        let src = terminal.backend().buffer();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                buf[(area.x + x, area.y + y)] = src[(x, y)].clone();
+            }
+        }
+    }
+
+    pub struct PopupDialogIngredient {
+        config: DialogConfig,
+        state: RefCell<DialogState<String>>,
+        area: RefCell<Rect>,
+    }
+
+    impl PopupDialogIngredient {
+        pub fn new() -> Self {
+            let config = DialogConfig::new("Welcome")
+                .width_percent(60)
+                .height_percent(50)
+                .ok_only();
+            let mut state = DialogState::new(
+                "PopupDialog centers a bordered modal on screen.\n\nTab cycles focus, Enter activates the focused button, Esc closes."
+                    .to_string(),
+            );
+            state.show();
+            state.register_button(0);
+            Self {
+                config,
+                state: RefCell::new(state),
+                area: RefCell::new(Rect::new(0, 0, 0, 0)),
+            }
+        }
+    }
+
+    impl Default for PopupDialogIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for PopupDialogIngredient {
+        fn group(&self) -> &str {
+            "Interactive"
+        }
+
+        fn name(&self) -> &str {
+            "PopupDialog - Popup Dialog"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::container"
+        }
+
+        fn description(&self) -> &str {
+            "Centered modal popup dialog with title, content area and footer buttons"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "title",
+                    ty: "&str",
+                    description: "Dialog title centered on the top border",
+                },
+                PropInfo {
+                    name: "width_percent",
+                    ty: "u16",
+                    description: "Dialog width as a percentage of the screen (0-100)",
+                },
+                PropInfo {
+                    name: "buttons",
+                    ty: "Vec<(String, ContainerAction)>",
+                    description: "Footer buttons with their actions; this sample shows OK only",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            *self.area.borrow_mut() = area;
+            let config = &self.config;
+            let mut state = self.state.borrow_mut();
+            render_via_frame(area, buf, |frame| {
+                let mut dialog = PopupDialog::new(config, &mut *state, |frame, content_area, content| {
+                    frame.render_widget(
+                        Paragraph::new(content.as_str()).style(Style::default().fg(Color::Gray)),
+                        content_area,
+                    );
+                });
+                dialog.render(frame);
+            });
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            let mut state = self.state.borrow_mut();
+            let mut dialog = PopupDialog::new(&self.config, &mut *state, |_, _, _| {});
+            dialog.handle_key(key).is_consumed()
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let pos = Position::new(event.column, event.row);
+            if !area.contains(pos) {
+                return false;
+            }
+            let screen = {
+                let stored = self.area.borrow();
+                if stored.width == 0 || stored.height == 0 {
+                    area
+                } else {
+                    *stored
+                }
+            };
+            // Click regions were registered in frame coordinates relative to the
+            // render area, so translate the absolute mouse position into that space.
+            let local = MouseEvent {
+                kind: event.kind,
+                column: event.column.saturating_sub(screen.x),
+                row: event.row.saturating_sub(screen.y),
+                modifiers: event.modifiers,
+            };
+            let frame_screen = Rect::new(0, 0, screen.width, screen.height);
+            let mut state = self.state.borrow_mut();
+            let mut dialog = PopupDialog::new(&self.config, &mut *state, |_, _, _| {});
+            dialog
+                .handle_mouse_with_screen(local, frame_screen)
+                .is_consumed()
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(PopupDialogIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_popup_dialog_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::container"
+            );
+            assert_eq!(samples[0].group(), "Interactive");
+            assert!(samples[0].interactive());
+        }
+
+        #[test]
+        fn render_should_draw_border_title_and_ok_button_when_area_is_rendered() {
+            let sample = PopupDialogIngredient::new();
+            let area = Rect::new(0, 0, 40, 12);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // 60% of 40 -> 24, raised to min_width 40, clamped to 40 - 4 = 36 wide;
+            // 50% of 12 -> 6, raised to min_height 10, clamped to 12 - 4 = 8 tall;
+            // centered at (2, 2).
+            assert_eq!(buf[(2, 2)].symbol(), "┌");
+            // Title " Welcome " centered between the borders on the top row.
+            assert_eq!(buf[(16, 2)].symbol(), "W");
+            // Content paragraph starts at the inner top-left corner.
+            assert_eq!(buf[(3, 3)].symbol(), "P");
+            // OK button rendered in the footer row, centered.
+            assert_eq!(buf[(18, 7)].symbol(), "O");
+            assert_eq!(buf[(19, 7)].symbol(), "K");
+        }
+
+        #[test]
+        fn handle_mouse_should_close_dialog_when_ok_button_left_clicked() {
+            let mut sample = PopupDialogIngredient::new();
+            let area = Rect::new(0, 0, 40, 12);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert!(sample.state.borrow().is_visible());
+            assert!(sample.handle_mouse(left_click(18, 7), area));
+            assert!(!sample.state.borrow().is_visible());
+            // Once hidden, further input is no longer consumed.
+            assert!(!sample.handle_mouse(left_click(18, 7), area));
+        }
+    }
+}

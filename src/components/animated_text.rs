@@ -818,3 +818,139 @@ mod tests {
         assert_eq!(state.wave_direction, WaveDirection::Backward);
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{AnimatedText, AnimatedTextState, AnimatedTextStyle};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Color;
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+    use unicode_width::UnicodeWidthStr;
+
+    pub struct AnimatedTextIngredient {
+        text: String,
+        state: RefCell<AnimatedTextState>,
+        style: AnimatedTextStyle,
+        pub props: [PropInfo; 3],
+    }
+
+    impl AnimatedTextIngredient {
+        pub fn new() -> Self {
+            Self {
+                text: "Animated text".to_string(),
+                state: RefCell::new(AnimatedTextState::new()),
+                style: AnimatedTextStyle::pulse(Color::Cyan, Color::Blue),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for AnimatedTextIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for AnimatedTextIngredient {
+        fn group(&self) -> &str {
+            "Display"
+        }
+
+        fn name(&self) -> &str {
+            "AnimatedText"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::animated_text"
+        }
+
+        fn description(&self) -> &str {
+            "Animated text label with pulse, wave, rainbow, gradient and sparkle color effects"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let text_width = self.text.width();
+            self.state.borrow_mut().tick_with_text_width(text_width);
+            let state = self.state.borrow();
+            AnimatedText::new(self.text.as_str(), &state)
+                .style(self.style.clone())
+                .render(area, buf);
+        }
+
+        fn animated(&self) -> bool {
+            true
+        }
+    }
+
+    fn props() -> [PropInfo; 3] {
+        [
+            PropInfo {
+                name: "text",
+                ty: "&str",
+                description: "Text to animate",
+            },
+            PropInfo {
+                name: "effect",
+                ty: "AnimatedTextEffect",
+                description: "Color effect mode",
+            },
+            PropInfo {
+                name: "colors",
+                ty: "(Color, Color)",
+                description: "Primary and secondary colors",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(AnimatedTextIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use std::time::{Duration, Instant};
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+        }
+
+        #[test]
+        fn animated_should_be_true_when_ingredient_is_animated_text() {
+            let sample = AnimatedTextIngredient::new();
+            assert!(sample.animated());
+        }
+
+        #[test]
+        fn render_should_draw_text_when_area_fits() {
+            let sample = AnimatedTextIngredient::new();
+            let area = Rect::new(0, 0, 20, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "A");
+        }
+
+        #[test]
+        fn render_should_advance_animation_frame_when_interval_elapsed() {
+            let sample = AnimatedTextIngredient::new();
+            {
+                let mut state = sample.state.borrow_mut();
+                state.interval = Duration::from_millis(0);
+                state.last_tick = Some(Instant::now() - Duration::from_secs(1));
+            }
+            let area = Rect::new(0, 0, 20, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert!(sample.state.borrow().frame > 0);
+        }
+    }
+}

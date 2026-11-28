@@ -491,3 +491,186 @@ mod tests {
         assert_eq!(buf[(9, 9)].symbol(), "█");
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{MousePointer, MousePointerState, MousePointerStyle};
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct MousePointerIngredient {
+        state: RefCell<MousePointerState>,
+        style: MousePointerStyle,
+        pub props: [PropInfo; 3],
+    }
+
+    impl MousePointerIngredient {
+        pub fn new() -> Self {
+            let state = MousePointerState::with_enabled(true);
+            Self {
+                state: RefCell::new(state),
+                style: MousePointerStyle::crosshair(),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for MousePointerIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for MousePointerIngredient {
+        fn group(&self) -> &str {
+            "Utility"
+        }
+
+        fn name(&self) -> &str {
+            "MousePointer"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::mouse_pointer"
+        }
+
+        fn description(&self) -> &str {
+            "Visual mouse cursor indicator with crosshair, arrow, dot and plus style presets"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            {
+                let mut state = self.state.borrow_mut();
+                state.set_enabled(true);
+                let inside = state
+                    .position
+                    .map(|(col, row)| area.contains(Position::new(col, row)))
+                    .unwrap_or(false);
+                if !inside {
+                    // Fixed demo position: center of the area.
+                    state.update_position(area.x + area.width / 2, area.y + area.height / 2);
+                }
+            }
+            let state = self.state.borrow();
+            MousePointer::new(&state)
+                .style(self.style.clone())
+                .render_in_area(buf, area);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            match code {
+                KeyCode::Char('t') | KeyCode::Char(' ') => {
+                    self.state.get_mut().toggle();
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if area.contains(Position::new(event.column, event.row)) {
+                let state = self.state.get_mut();
+                state.set_enabled(true);
+                state.update_position(event.column, event.row);
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    fn props() -> [PropInfo; 3] {
+        [
+            PropInfo {
+                name: "style",
+                ty: "MousePointerStyle",
+                description: "Symbol and colors used to draw the pointer",
+            },
+            PropInfo {
+                name: "enabled",
+                ty: "bool",
+                description: "Whether the pointer indicator is visible",
+            },
+            PropInfo {
+                name: "position",
+                ty: "Option<(u16, u16)>",
+                description: "Current pointer position as (column, row)",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(MousePointerIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+        fn mouse_move(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: col,
+                row: row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row: row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+        }
+
+        #[test]
+        fn render_should_draw_pointer_symbol_when_area_fits() {
+            let sample = MousePointerIngredient::new();
+            let area = Rect::new(0, 0, 20, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // Fixed demo position is the center of the area.
+            assert_eq!(buf[(10, 5)].symbol(), "┼");
+        }
+
+        #[test]
+        fn handle_mouse_should_update_position_when_event_inside_area() {
+            let mut sample = MousePointerIngredient::new();
+            let area = Rect::new(0, 0, 20, 10);
+            assert!(sample.handle_mouse(mouse_move(3, 4), area));
+            assert_eq!(sample.state.borrow().position, Some((3, 4)));
+            assert!(sample.handle_mouse(left_click(7, 8), area));
+            assert_eq!(sample.state.borrow().position, Some((7, 8)));
+            assert!(!sample.handle_mouse(mouse_move(50, 50), area));
+        }
+
+        #[test]
+        fn handle_key_should_toggle_enabled_when_t_pressed() {
+            let mut sample = MousePointerIngredient::new();
+            assert!(sample.state.borrow().enabled);
+            assert!(sample.handle_key(KeyCode::Char('t')));
+            assert!(!sample.state.borrow().enabled);
+            assert!(!sample.handle_key(KeyCode::Char('x')));
+        }
+    }
+}

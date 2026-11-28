@@ -1067,3 +1067,305 @@ mod tests {
         assert!(!region.contains(30, 5));
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{
+        Select, SelectAction, SelectState, SelectStyle, calculate_dropdown_height,
+        handle_select_key, handle_select_mouse,
+    };
+    use crate::events::is_left_click;
+    use crate::traits::ClickRegion;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    use ratatui::layout::{Constraint, Layout, Rect};
+    use ratatui::style::Style;
+    use ratatui::text::Span;
+    use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct SelectIngredient {
+        options: Vec<&'static str>,
+        state: RefCell<SelectState>,
+        select_region: RefCell<Option<ClickRegion<SelectAction>>>,
+        dropdown_regions: RefCell<Vec<ClickRegion<SelectAction>>>,
+        pub props: [PropInfo; 4],
+    }
+
+    impl SelectIngredient {
+        pub fn new() -> Self {
+            let options = vec!["Apple", "Banana", "Cherry"];
+            let mut state = SelectState::new(options.len());
+            state.focused = true;
+            Self {
+                options,
+                state: RefCell::new(state),
+                select_region: RefCell::new(None),
+                dropdown_regions: RefCell::new(Vec::new()),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for SelectIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    fn render_dropdown_to_buffer(
+        options: &[&'static str],
+        state: &SelectState,
+        style: &SelectStyle,
+        anchor: Rect,
+        screen: Rect,
+        buf: &mut Buffer,
+    ) -> Vec<ClickRegion<SelectAction>> {
+        let mut regions = Vec::new();
+        if options.is_empty() {
+            return regions;
+        }
+
+        let dropdown_height = calculate_dropdown_height(options.len(), style.max_visible_options);
+        let dropdown_width = anchor.width;
+
+        let space_below = screen.height.saturating_sub(anchor.y + anchor.height);
+        let space_above = anchor.y.saturating_sub(screen.y);
+
+        let (dropdown_y, flip_up) = if space_below >= dropdown_height {
+            (anchor.y + anchor.height, false)
+        } else if space_above >= dropdown_height {
+            (anchor.y.saturating_sub(dropdown_height), true)
+        } else {
+            (anchor.y + anchor.height, false)
+        };
+
+        let dropdown_area = Rect::new(
+            anchor.x,
+            dropdown_y,
+            dropdown_width,
+            dropdown_height.min(if flip_up { space_above } else { space_below }),
+        )
+        .intersection(buf.area);
+
+        Clear.render(dropdown_area, buf);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(style.dropdown_border));
+        let inner = block.inner(dropdown_area);
+        block.render(dropdown_area, buf);
+
+        let actual_visible = inner.height as usize;
+        let scroll = state.scroll_offset as usize;
+
+        for (i, option) in options
+            .iter()
+            .enumerate()
+            .skip(scroll)
+            .take(actual_visible)
+        {
+            let y = inner.y + (i - scroll) as u16;
+            let option_area = Rect::new(inner.x, y, inner.width, 1);
+
+            let is_highlighted = i == state.highlighted_index;
+            let is_selected = state.selected_index == Some(i);
+
+            let option_style = if is_highlighted {
+                style.highlight_style
+            } else {
+                style.option_style
+            };
+
+            let prefix = if is_selected {
+                style.selected_indicator
+            } else {
+                style.unselected_indicator
+            };
+
+            let text = format!("{}{}", prefix, option);
+            let display_text: String = text.chars().take(inner.width as usize).collect();
+
+            Paragraph::new(Span::styled(display_text, option_style)).render(option_area, buf);
+
+            regions.push(ClickRegion::new(option_area, SelectAction::Select(i)));
+        }
+
+        regions
+    }
+
+    impl Ingredient for SelectIngredient {
+        fn group(&self) -> &str {
+            "Interactive"
+        }
+
+        fn name(&self) -> &str {
+            "Select"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::select"
+        }
+
+        fn description(&self) -> &str {
+            "Dropdown select box with keyboard navigation, mouse click and open option list"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let style = SelectStyle::default();
+            let [select_area, _rest] = area.layout(&Layout::vertical([
+                Constraint::Length(3),
+                Constraint::Min(0),
+            ]));
+
+            let state = self.state.borrow();
+            let region = Select::new(&self.options, &state)
+                .label("Fruit")
+                .placeholder("Pick a fruit...")
+                .style(style.clone())
+                .render_to_buffer(select_area, buf);
+
+            if state.is_open {
+                let regions = render_dropdown_to_buffer(
+                    &self.options,
+                    &state,
+                    &style,
+                    select_area,
+                    buf.area,
+                    buf,
+                );
+                *self.dropdown_regions.borrow_mut() = regions;
+            } else {
+                self.dropdown_regions.borrow_mut().clear();
+            }
+            drop(state);
+            *self.select_region.borrow_mut() = Some(region);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            let mut state = self.state.borrow_mut();
+            state.focused = true;
+            handle_select_key(&key, &mut state).is_some()
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let select_area = self
+                .select_region
+                .borrow()
+                .as_ref()
+                .map(|region| region.area)
+                .unwrap_or(area);
+            let regions = self.dropdown_regions.borrow();
+            let mut state = self.state.borrow_mut();
+            state.focused = true;
+            handle_select_mouse(&event, &mut state, select_area, &regions).is_some()
+        }
+    }
+
+    fn props() -> [PropInfo; 4] {
+        [
+            PropInfo {
+                name: "options",
+                ty: "&[&str]",
+                description: "Selectable options shown in the dropdown",
+            },
+            PropInfo {
+                name: "placeholder",
+                ty: "&str",
+                description: "Text shown when nothing is selected",
+            },
+            PropInfo {
+                name: "label",
+                ty: "&str",
+                description: "Border title of the select box",
+            },
+            PropInfo {
+                name: "style",
+                ty: "SelectStyle",
+                description: "Color and indicator preset (default, minimal, arrow, bracket)",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(SelectIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(samples[0].source(), "ratatui_interact::components::select");
+            assert_eq!(samples[0].group(), "Interactive");
+        }
+
+        #[test]
+        fn render_should_draw_dropdown_options_when_opened_with_enter() {
+            let mut sample = SelectIngredient::new();
+            let area = Rect::new(0, 0, 30, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // Closed select box: border corner and placeholder text.
+            assert_eq!(buf[(0, 0)].symbol(), "┌");
+            assert_eq!(buf[(1, 1)].symbol(), "P");
+
+            assert!(sample.handle_key(KeyCode::Enter));
+            assert!(sample.state.borrow().is_open);
+
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // Dropdown border below the 3-row select box, first option on the next row.
+            assert_eq!(buf[(0, 3)].symbol(), "┌");
+            assert_eq!(buf[(3, 4)].symbol(), "A");
+        }
+
+        #[test]
+        fn handle_mouse_should_open_then_close_dropdown_when_clicking_box_and_outside() {
+            let mut sample = SelectIngredient::new();
+            let area = Rect::new(0, 0, 30, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+
+            assert!(sample.handle_mouse(left_click(5, 1), area));
+            assert!(sample.state.borrow().is_open);
+            // Click outside the box and the dropdown closes it.
+            assert!(sample.handle_mouse(left_click(5, 9), area));
+            assert!(!sample.state.borrow().is_open);
+            // Right click is ignored.
+            let right_click = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Right),
+                column: 5,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert!(!sample.handle_mouse(right_click, area));
+        }
+    }
+}

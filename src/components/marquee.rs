@@ -729,3 +729,133 @@ mod tests {
         assert_eq!(m2.style.mode, MarqueeMode::Bounce);
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{MarqueeState, MarqueeStyle, MarqueeText};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+    use unicode_width::UnicodeWidthStr;
+
+    pub struct MarqueeIngredient {
+        text: String,
+        state: RefCell<MarqueeState>,
+        style: MarqueeStyle,
+        pub props: [PropInfo; 3],
+    }
+
+    impl MarqueeIngredient {
+        pub fn new() -> Self {
+            Self {
+                text: "/home/user/projects/ratatui-interact/marquee.rs".to_string(),
+                state: RefCell::new(MarqueeState::new()),
+                style: MarqueeStyle::file_path(),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for MarqueeIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for MarqueeIngredient {
+        fn group(&self) -> &str {
+            "Display"
+        }
+
+        fn name(&self) -> &str {
+            "Marquee"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::marquee"
+        }
+
+        fn description(&self) -> &str {
+            "Scrolling text marquee with continuous, bounce and static modes for long text in narrow areas"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let text_width = self.text.width();
+            let mut state = self.state.borrow_mut();
+            state.tick(text_width, area.width as usize, &self.style);
+            MarqueeText::new(self.text.as_str(), &mut *state)
+                .style(self.style.clone())
+                .render(area, buf);
+        }
+
+        fn animated(&self) -> bool {
+            true
+        }
+    }
+
+    fn props() -> [PropInfo; 3] {
+        [
+            PropInfo {
+                name: "text",
+                ty: "&str",
+                description: "Text to scroll",
+            },
+            PropInfo {
+                name: "mode",
+                ty: "MarqueeMode",
+                description: "Continuous, bounce or static scrolling",
+            },
+            PropInfo {
+                name: "scroll_speed",
+                ty: "usize",
+                description: "Columns scrolled per tick",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(MarqueeIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+        }
+
+        #[test]
+        fn animated_should_be_true_when_ingredient_is_marquee() {
+            let sample = MarqueeIngredient::new();
+            assert!(sample.animated());
+        }
+
+        #[test]
+        fn render_should_draw_text_from_start_when_area_fits() {
+            let sample = MarqueeIngredient::new();
+            let area = Rect::new(0, 0, 60, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "/");
+            assert_eq!(sample.state.borrow().offset, 0);
+        }
+
+        #[test]
+        fn render_should_advance_offset_when_text_exceeds_viewport() {
+            let sample = MarqueeIngredient::new();
+            let area = Rect::new(0, 0, 10, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert!(sample.state.borrow().offset > 0);
+        }
+    }
+}

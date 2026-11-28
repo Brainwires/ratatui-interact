@@ -605,11 +605,10 @@ pub fn handle_split_pane_mouse(
                 state.end_drag();
             }
         }
-        MouseEventKind::Drag(MouseButton::Left) => {
-            if state.is_dragging {
+        MouseEventKind::Drag(MouseButton::Left)
+            if state.is_dragging => {
                 state.update_drag(pos, min_percent, max_percent);
             }
-        }
         _ => {}
     }
 
@@ -716,5 +715,221 @@ mod tests {
         state.divider_focused = true;
         state.set_focused(false);
         assert!(!state.divider_focused);
+    }
+}
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{
+        handle_split_pane_key, handle_split_pane_mouse, Orientation, SplitPane, SplitPaneAction,
+        SplitPaneState, SplitPaneStyle,
+    };
+    use crate::events::is_left_click;
+    use crate::traits::ClickRegionRegistry;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::style::{Color, Style};
+    use ratatui::widgets::{Paragraph, Widget};
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    const ORIENTATION: Orientation = Orientation::Horizontal;
+    const STEP: i16 = 5;
+    const MIN_PERCENT: u16 = 10;
+    const MAX_PERCENT: u16 = 90;
+
+    pub struct SplitPaneIngredient {
+        state: RefCell<SplitPaneState>,
+        registry: RefCell<ClickRegionRegistry<SplitPaneAction>>,
+        area: RefCell<Rect>,
+    }
+
+    impl SplitPaneIngredient {
+        pub fn new() -> Self {
+            let mut state = SplitPaneState::new(50);
+            state.divider_focused = true;
+            Self {
+                state: RefCell::new(state),
+                registry: RefCell::new(ClickRegionRegistry::new()),
+                area: RefCell::new(Rect::new(0, 0, 0, 0)),
+            }
+        }
+    }
+
+    impl Default for SplitPaneIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for SplitPaneIngredient {
+        fn group(&self) -> &str {
+            "Layout"
+        }
+
+        fn name(&self) -> &str {
+            "SplitPane"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::split_pane"
+        }
+
+        fn description(&self) -> &str {
+            "Resizable two-pane layout with drag-to-resize divider, keyboard resize and mouse support"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "orientation",
+                    ty: "Orientation",
+                    description: "Horizontal (left/right) or vertical (top/bottom) split",
+                },
+                PropInfo {
+                    name: "split_percent",
+                    ty: "u16",
+                    description: "Percentage of the area given to the first pane (0-100)",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "SplitPaneStyle",
+                    description: "Divider styles for idle, focused, hovered and dragging states",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            *self.area.borrow_mut() = area;
+            let pane = SplitPane::new()
+                .orientation(ORIENTATION)
+                .style(SplitPaneStyle::prominent());
+            let mut state = self.state.borrow_mut();
+            let mut registry = self.registry.borrow_mut();
+            registry.clear();
+            pane.render_with_content(
+                area,
+                buf,
+                &mut state,
+                |r, b| {
+                    Paragraph::new("First pane\n\nUse arrow keys or drag the divider to resize.")
+                        .style(Style::default().fg(Color::Cyan))
+                        .render(r, b);
+                },
+                |r, b| {
+                    Paragraph::new("Second pane\n\nStarts at a 50% split.")
+                        .style(Style::default().fg(Color::Green))
+                        .render(r, b);
+                },
+                &mut registry,
+            );
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            handle_split_pane_key(
+                &mut self.state.borrow_mut(),
+                &key,
+                ORIENTATION,
+                STEP,
+                MIN_PERCENT,
+                MAX_PERCENT,
+            )
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            let render_area = {
+                let stored = self.area.borrow();
+                if stored.width == 0 || stored.height == 0 {
+                    area
+                } else {
+                    *stored
+                }
+            };
+            if is_left_click(&event)
+                && !render_area.contains(Position::new(event.column, event.row))
+            {
+                return false;
+            }
+            let mut state = self.state.borrow_mut();
+            let registry = self.registry.borrow();
+            handle_split_pane_mouse(
+                &mut state,
+                &event,
+                ORIENTATION,
+                &registry,
+                MIN_PERCENT,
+                MAX_PERCENT,
+            )
+            .is_some()
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(SplitPaneIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::split_pane"
+            );
+            assert_eq!(samples[0].group(), "Layout");
+        }
+
+        #[test]
+        fn render_should_draw_panes_and_divider_when_area_is_rendered() {
+            let sample = SplitPaneIngredient::new();
+            let area = Rect::new(0, 0, 40, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "F"); // first pane text
+            assert_eq!(buf[(19, 0)].symbol(), "│"); // divider at 50% of 40 cols
+            assert_eq!(buf[(20, 0)].symbol(), "S"); // second pane text
+        }
+
+        #[test]
+        fn handle_key_should_resize_split_when_arrow_key_pressed() {
+            let mut sample = SplitPaneIngredient::new();
+            assert!(sample.handle_key(KeyCode::Right));
+            assert_eq!(sample.state.borrow().split_percent(), 55);
+            assert!(sample.handle_key(KeyCode::Left));
+            assert!(sample.handle_key(KeyCode::Left));
+            assert_eq!(sample.state.borrow().split_percent(), 45);
+            assert!(!sample.handle_key(KeyCode::Char('x')));
+        }
+
+        #[test]
+        fn handle_mouse_should_start_drag_when_divider_clicked() {
+            let mut sample = SplitPaneIngredient::new();
+            let area = Rect::new(0, 0, 40, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert!(sample.handle_mouse(left_click(19, 3), area));
+            assert!(sample.state.borrow().is_dragging());
+            assert!(!sample.handle_mouse(left_click(50, 3), area));
+        }
     }
 }

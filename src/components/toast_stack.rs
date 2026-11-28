@@ -478,3 +478,213 @@ mod tests {
         assert_eq!(stack.hit_test(area, r.x.saturating_sub(1), r.y), None);
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{ToastStack, ToastStackLayout, ToastStackState};
+    use crate::events::is_left_click;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::Rect;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct ToastStackIngredient {
+        state: RefCell<ToastStackState>,
+        layout: ToastStackLayout,
+    }
+
+    impl ToastStackIngredient {
+        pub fn new() -> Self {
+            let mut state = ToastStackState::new();
+            state.set_capacity(5);
+            state.push_manual("Welcome to the toast stack demo");
+            state.push_auto("Auto-dismissing after 60 seconds", 60_000);
+            state.push_manual_or_timeout("Click a toast or press X to dismiss", 120_000);
+            Self {
+                state: RefCell::new(state),
+                layout: ToastStackLayout::default(),
+            }
+        }
+    }
+
+    impl Default for ToastStackIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for ToastStackIngredient {
+        fn group(&self) -> &str {
+            "Display"
+        }
+
+        fn name(&self) -> &str {
+            "ToastStack"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::toast_stack"
+        }
+
+        fn description(&self) -> &str {
+            "Stacked toast notifications with placement, gap and auto-dismiss policies"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "items",
+                    ty: "&[ToastItem]",
+                    description: "Stacked toast entries",
+                },
+                PropInfo {
+                    name: "layout",
+                    ty: "ToastStackLayout",
+                    description: "Placement, margin, gap and visibility limits",
+                },
+                PropInfo {
+                    name: "dismiss_policy",
+                    ty: "ToastDismissPolicy",
+                    description: "Auto, Manual or ManualOrTimeout dismissal",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            self.state.borrow_mut().clear_expired();
+            let state = self.state.borrow();
+            ToastStack::new(&state)
+                .layout(self.layout)
+                .render_with_clear(area, buf);
+        }
+
+        fn animated(&self) -> bool {
+            true
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            match code {
+                KeyCode::Char('x') | KeyCode::Delete | KeyCode::Backspace => {
+                    self.state.borrow_mut().dismiss_top()
+                }
+                KeyCode::Char('c') => {
+                    self.state.borrow_mut().dismiss_all();
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let hit = {
+                let state = self.state.borrow();
+                ToastStack::new(&state).hit_test(area, event.column, event.row)
+            };
+            if let Some(id) = hit {
+                self.state.borrow_mut().dismiss(id);
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(ToastStackIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        fn buffer_text(buf: &Buffer) -> String {
+            buf.content.iter().map(|c| c.symbol()).collect()
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+        }
+
+        #[test]
+        fn source_should_match_component_path_when_queried() {
+            let sample = ToastStackIngredient::new();
+            assert_eq!(
+                sample.source(),
+                "ratatui_interact::components::toast_stack"
+            );
+            assert_eq!(sample.group(), "Display");
+            assert!(sample.interactive());
+            assert!(sample.animated());
+        }
+
+        #[test]
+        fn render_should_draw_toast_messages_when_area_fits() {
+            let sample = ToastStackIngredient::new();
+            let area = Rect::new(0, 0, 60, 20);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            let content = buffer_text(&buf);
+            assert!(content.contains("Welcome to the toast stack demo"));
+        }
+
+        #[test]
+        fn handle_key_should_dismiss_top_toast_when_delete_pressed() {
+            let mut sample = ToastStackIngredient::new();
+            let before = sample.state.borrow().len();
+            assert!(sample.handle_key(KeyCode::Delete));
+            assert_eq!(sample.state.borrow().len(), before - 1);
+        }
+
+        #[test]
+        fn handle_key_should_not_consume_unrelated_key_when_pressed() {
+            let mut sample = ToastStackIngredient::new();
+            let before = sample.state.borrow().len();
+            assert!(!sample.handle_key(KeyCode::Char('a')));
+            assert_eq!(sample.state.borrow().len(), before);
+        }
+
+        #[test]
+        fn handle_mouse_should_dismiss_toast_when_left_click_hits_it() {
+            let mut sample = ToastStackIngredient::new();
+            let area = Rect::new(0, 0, 60, 20);
+            let (target, rect) = {
+                let state = sample.state.borrow();
+                let stack = ToastStack::new(&state).layout(sample.layout);
+                stack.compute_rects(area).into_iter().next().unwrap()
+            };
+            let before = sample.state.borrow().len();
+            assert!(sample.handle_mouse(left_click(rect.x, rect.y), area));
+            assert_eq!(sample.state.borrow().len(), before - 1);
+            assert!(!sample.state.borrow().items().any(|t| t.id == target));
+        }
+
+        #[test]
+        fn handle_mouse_should_ignore_click_when_left_click_misses_toasts() {
+            let mut sample = ToastStackIngredient::new();
+            let area = Rect::new(0, 0, 60, 20);
+            let before = sample.state.borrow().len();
+            assert!(!sample.handle_mouse(left_click(0, 0), area));
+            assert_eq!(sample.state.borrow().len(), before);
+        }
+    }
+}

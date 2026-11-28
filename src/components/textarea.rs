@@ -26,13 +26,13 @@
 //! ```
 
 use ratatui::{
-    Frame,
+    buffer::Buffer,
     layout::Rect,
     style::{Color, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph},
+    widgets::Widget
 };
-
 use crate::traits::{ClickRegion, FocusId};
 
 /// Convert character index to byte index in a string.
@@ -743,7 +743,7 @@ impl TextAreaState {
                 if char_count == 0 {
                     1
                 } else {
-                    (char_count + content_width - 1) / content_width
+                    char_count.div_ceil(content_width)
                 }
             })
             .sum::<usize>()
@@ -1021,8 +1021,8 @@ impl<'a> TextArea<'a> {
     /// Render the textarea and return render result with click region and optional cursor position.
     pub fn render_stateful(
         self,
-        frame: &mut Frame,
         area: Rect,
+        buf: &mut Buffer,
         state: &mut TextAreaState,
     ) -> TextAreaRender {
         let border_color = if let Some(override_color) = self.border_color_override {
@@ -1082,9 +1082,10 @@ impl<'a> TextArea<'a> {
                 let paragraph = Paragraph::new(display_line);
 
                 if let Some(block) = block {
-                    frame.render_widget(block, area);
+                    block.render(area, buf);
                 }
-                frame.render_widget(paragraph, inner_area);
+                paragraph.render(inner_area, buf);
+
                 return TextAreaRender {
                     click_region: ClickRegion::new(area, TextAreaAction::Focus),
                     cursor_position: None,
@@ -1424,9 +1425,9 @@ impl<'a> TextArea<'a> {
         let paragraph = Paragraph::new(display_lines);
 
         if let Some(block) = block {
-            frame.render_widget(block, area);
+            block.render(area, buf);
         }
-        frame.render_widget(paragraph, inner_area);
+        paragraph.render(inner_area, buf);
 
         TextAreaRender {
             click_region: ClickRegion::new(area, TextAreaAction::Focus),
@@ -2118,5 +2119,246 @@ mod tests {
         let lines = vec![Line::from("test")];
         let textarea = TextArea::new().content_lines(lines);
         assert!(textarea.content_lines.is_some());
+    }
+}
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{TextArea, TextAreaAction, TextAreaState, WrapMode};
+    use crate::components::context_menu::is_context_menu_trigger;
+    use crate::events::is_left_click;
+    use crate::traits::ClickRegion;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct TextAreaIngredient {
+        state: RefCell<TextAreaState>,
+        click_region: RefCell<Option<ClickRegion<TextAreaAction>>>,
+        pub props: [PropInfo; 4],
+    }
+
+    impl TextAreaIngredient {
+        pub fn new() -> Self {
+            let mut state = TextAreaState::new(
+                "Hello, world!\nThis is a multi-line text area.\nType to edit, use arrow keys to move.",
+            );
+            state.focused = true;
+            Self {
+                state: RefCell::new(state),
+                click_region: RefCell::new(None),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for TextAreaIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for TextAreaIngredient {
+        fn group(&self) -> &str {
+            "Interactive"
+        }
+
+        fn name(&self) -> &str {
+            "TextArea - Editor"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::textarea"
+        }
+
+        fn description(&self) -> &str {
+            "Multi-line text editor with cursor movement, editing, scrolling, wrapping and click-to-focus"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let textarea = TextArea::new()
+                .label("Notes")
+                .placeholder("Enter text...")
+                .with_border(true)
+                .wrap_mode(WrapMode::Soft);
+            let mut state = self.state.borrow_mut();
+            let result = textarea.render_stateful(area, buf, &mut state);
+            *self.click_region.borrow_mut() = Some(result.click_region);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let mut state = self.state.borrow_mut();
+            match code {
+                KeyCode::Char(c) => {
+                    state.insert_char(c);
+                }
+                KeyCode::Enter => {
+                    state.insert_newline();
+                }
+                KeyCode::Tab => {
+                    state.insert_tab();
+                }
+                KeyCode::Backspace => {
+                    state.delete_char_backward();
+                }
+                KeyCode::Delete => {
+                    state.delete_char_forward();
+                }
+                KeyCode::Left => {
+                    state.move_left();
+                }
+                KeyCode::Right => {
+                    state.move_right();
+                }
+                KeyCode::Up => {
+                    state.move_up();
+                }
+                KeyCode::Down => {
+                    state.move_down();
+                }
+                KeyCode::Home => {
+                    state.move_line_start();
+                }
+                KeyCode::End => {
+                    state.move_line_end();
+                }
+                KeyCode::PageUp => {
+                    state.move_page_up();
+                }
+                KeyCode::PageDown => {
+                    state.move_page_down();
+                }
+                _ => return false,
+            }
+            state.scroll_to_cursor();
+            true
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            let pos = Position::new(event.column, event.row);
+            let inside = self
+                .click_region
+                .borrow()
+                .as_ref()
+                .map(|region| region.contains(event.column, event.row))
+                .unwrap_or_else(|| area.contains(pos));
+            if !inside {
+                return false;
+            }
+            if is_left_click(&event) || is_context_menu_trigger(&event) {
+                self.state.borrow_mut().focused = true;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    fn props() -> [PropInfo; 4] {
+        [
+            PropInfo {
+                name: "text",
+                ty: "&str",
+                description: "Initial text content (multi-line)",
+            },
+            PropInfo {
+                name: "label",
+                ty: "&str",
+                description: "Border label",
+            },
+            PropInfo {
+                name: "placeholder",
+                ty: "&str",
+                description: "Placeholder text shown when empty and unfocused",
+            },
+            PropInfo {
+                name: "wrap_mode",
+                ty: "WrapMode",
+                description: "Line wrapping: None (horizontal scroll) or Soft (word wrap)",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(TextAreaIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::textarea"
+            );
+            assert_eq!(samples[0].group(), "Interactive");
+            assert!(samples[0].interactive());
+        }
+
+        #[test]
+        fn render_should_draw_border_label_and_text_when_area_rendered() {
+            let sample = TextAreaIngredient::new();
+            let area = Rect::new(0, 0, 40, 8);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "┌");
+            let top_row: String = (0..area.width)
+                .map(|x| buf[(x, 0)].symbol().to_string())
+                .collect();
+            assert!(top_row.contains("Notes"));
+            assert_eq!(buf[(1, 1)].symbol(), "H"); // first char of first line
+        }
+
+        #[test]
+        fn handle_key_should_edit_and_move_cursor_when_keys_pressed() {
+            let mut sample = TextAreaIngredient::new();
+            assert!(sample.handle_key(KeyCode::Char('!')));
+            {
+                let state = sample.state.borrow();
+                assert_eq!(state.lines[0], "!Hello, world!");
+                assert_eq!(state.cursor_col, 1);
+            }
+            assert!(sample.handle_key(KeyCode::End));
+            assert_eq!(sample.state.borrow().cursor_col, 14);
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().cursor_line, 1);
+            assert!(!sample.handle_key(KeyCode::F(1)));
+        }
+
+        #[test]
+        fn handle_mouse_should_focus_when_left_clicked_inside_region() {
+            let mut sample = TextAreaIngredient::new();
+            let area = Rect::new(0, 0, 40, 8);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            sample.state.borrow_mut().focused = false;
+            assert!(sample.handle_mouse(left_click(5, 3), area));
+            assert!(sample.state.borrow().focused);
+            assert!(!sample.handle_mouse(left_click(50, 3), area));
+        }
     }
 }

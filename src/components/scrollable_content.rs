@@ -744,3 +744,163 @@ mod tests {
         assert_eq!(widget.title, Some("Override"));
     }
 }
+
+#[cfg(feature = "tui-pantry")]
+pub mod ingredient {
+    use super::{
+        handle_scrollable_content_key, handle_scrollable_content_mouse, ScrollableContent,
+        ScrollableContentState,
+    };
+    use crate::events::is_left_click;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct ScrollableContentIngredient {
+        state: RefCell<ScrollableContentState>,
+        content_area: RefCell<Rect>,
+        pub props: [PropInfo; 3],
+    }
+
+    impl ScrollableContentIngredient {
+        pub fn new() -> Self {
+            let mut state = ScrollableContentState::new(
+                (1..=50)
+                    .map(|i| format!("Log line {}: something happened", i))
+                    .collect(),
+            );
+            state.set_focused(true);
+            Self {
+                state: RefCell::new(state),
+                content_area: RefCell::new(Rect::new(0, 0, 0, 0)),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for ScrollableContentIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for ScrollableContentIngredient {
+        fn group(&self) -> &str {
+            "Display"
+        }
+
+        fn name(&self) -> &str {
+            "ScrollableContent"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::scrollable_content"
+        }
+
+        fn description(&self) -> &str {
+            "Scrollable text pane with focus highlight, keyboard navigation and mouse wheel scrolling"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            let widget = ScrollableContent::new(&state).title("Output");
+            *self.content_area.borrow_mut() = widget.inner_area(area);
+            widget.render(area, buf);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            let visible_height = self.content_area.borrow().height.max(1) as usize;
+            handle_scrollable_content_key(&mut self.state.borrow_mut(), &key, visible_height)
+                .is_some()
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if is_left_click(&event) {
+                let pos = Position::new(event.column, event.row);
+                if area.contains(pos) {
+                    self.state.borrow_mut().set_focused(true);
+                    return true;
+                }
+                return false;
+            }
+            let visible_height = self.content_area.borrow().height.max(1) as usize;
+            handle_scrollable_content_mouse(&mut self.state.borrow_mut(), &event, area, visible_height)
+                .is_some()
+        }
+    }
+
+    fn props() -> [PropInfo; 3] {
+        [
+            PropInfo {
+                name: "lines",
+                ty: "Vec<String>",
+                description: "Content lines to display in the pane",
+            },
+            PropInfo {
+                name: "title",
+                ty: "&str",
+                description: "Title shown in the pane border",
+            },
+            PropInfo {
+                name: "focused",
+                ty: "bool",
+                description: "Whether the pane is focused (highlighted border)",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(ScrollableContentIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "tui-pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::scrollable_content"
+            );
+        }
+
+        #[test]
+        fn render_should_draw_title_line_and_scroll_indicator_when_area_is_rendered() {
+            let sample = ScrollableContentIngredient::new();
+            let area = Rect::new(0, 0, 30, 8);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            let top_row: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+            assert!(top_row.contains("Output")); // border title
+            assert_eq!(buf[(1, 1)].symbol(), "L"); // first line "Log line 1: ..."
+            assert_eq!(buf[(28, 7)].symbol(), "▼"); // more content below
+        }
+
+        #[test]
+        fn handle_key_should_scroll_down_when_down_arrow_pressed() {
+            let mut sample = ScrollableContentIngredient::new();
+            let area = Rect::new(0, 0, 30, 8);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().scroll_offset(), 1);
+            assert!(!sample.handle_key(KeyCode::Char('x')));
+            assert_eq!(sample.state.borrow().scroll_offset(), 1);
+        }
+    }
+}
