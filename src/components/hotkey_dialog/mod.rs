@@ -94,3 +94,6 @@ pub use state::{CategoryClickRegion, HotkeyClickRegion, HotkeyDialogState, Hotke
 pub use style::HotkeyDialogStyle;
 pub use traits::{HotkeyCategory, HotkeyEntryData, HotkeyProvider};
 pub use widget::{HotkeyDialog, render_hotkey_dialog};
+
+#[cfg(feature = "pantry")]
+pub mod ingredient;

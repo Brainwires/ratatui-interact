@@ -777,7 +777,7 @@ pub mod ingredient {
         }
 
         fn name(&self) -> &str {
-            "With border"
+            "InputWithBorder - With border"
         }
 
         fn source(&self) -> &str {
@@ -873,7 +873,7 @@ pub mod ingredient {
         }
 
         fn name(&self) -> &str {
-            "With border"
+            "InputWithoutBorder - With border"
         }
 
         fn source(&self) -> &str {

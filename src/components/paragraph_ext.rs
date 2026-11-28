@@ -262,3 +262,143 @@ mod tests {
         assert_eq!(count, 3);
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::ParagraphExt;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::{Color, Modifier, Style};
+    use ratatui::text::{Line, Span};
+    use ratatui::widgets::Widget;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct ParagraphExtIngredient {
+        lines: Vec<Line<'static>>,
+        scroll: u16,
+        pub props: [PropInfo; 3],
+    }
+
+    impl ParagraphExtIngredient {
+        pub fn new() -> Self {
+            Self {
+                lines: vec![
+                    Line::from(vec![
+                        Span::styled(
+                            "ParagraphExt",
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(" - word-wrapped, scrollable text."),
+                    ]),
+                    Line::from(""),
+                    Line::from(
+                        "Unlike ratatui's Paragraph, this widget does not pad lines with \
+                         trailing spaces and preserves per-character styling through wrapping.",
+                    ),
+                    Line::from(Span::styled(
+                        "This entire line is styled yellow.",
+                        Style::default().fg(Color::Yellow),
+                    )),
+                ],
+                scroll: 0,
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for ParagraphExtIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for ParagraphExtIngredient {
+        fn group(&self) -> &str {
+            "Display"
+        }
+
+        fn name(&self) -> &str {
+            "ParagraphExt"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::paragraph_ext"
+        }
+
+        fn description(&self) -> &str {
+            "Styled text with word-wrapping and vertical scrolling, without trailing-space padding"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            ParagraphExt::new(self.lines.clone())
+                .scroll(self.scroll)
+                .render(area, buf);
+        }
+    }
+
+    fn props() -> [PropInfo; 3] {
+        [
+            PropInfo {
+                name: "lines",
+                ty: "Vec<Line>",
+                description: "Styled lines to wrap and render",
+            },
+            PropInfo {
+                name: "scroll",
+                ty: "u16",
+                description: "Number of wrapped lines to skip at the top",
+            },
+            PropInfo {
+                name: "width",
+                ty: "Option<u16>",
+                description: "Wrap width; defaults to the render area width",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(ParagraphExtIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::paragraph_ext"
+            );
+        }
+
+        #[test]
+        fn render_should_draw_text_when_area_fits() {
+            let sample = ParagraphExtIngredient::new();
+            let area = Rect::new(0, 0, 60, 5);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "P");
+            assert_eq!(buf[(0, 0)].fg, Color::Cyan);
+        }
+
+        #[test]
+        fn render_should_skip_first_line_when_scroll_is_set() {
+            let mut sample = ParagraphExtIngredient::new();
+            sample.scroll = 1;
+            let area = Rect::new(0, 0, 60, 5);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // First wrapped line skipped; row 0 is the blank second line.
+            assert_eq!(buf[(0, 0)].symbol(), " ");
+        }
+    }
+}

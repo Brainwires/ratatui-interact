@@ -464,3 +464,184 @@ mod tests {
         assert!(!click_region.contains(10, 6));
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{CheckBox, CheckBoxAction, CheckBoxState, CheckBoxStyle};
+    use crate::events::is_left_click;
+    use crate::traits::ClickRegion;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct CheckBoxIngredient {
+        label: &'static str,
+        state: RefCell<CheckBoxState>,
+        click_region: RefCell<Option<ClickRegion<CheckBoxAction>>>,
+        pub props: [PropInfo; 3],
+    }
+
+    impl CheckBoxIngredient {
+        pub fn new() -> Self {
+            let mut state = CheckBoxState::new(false);
+            state.set_focused(true);
+            Self {
+                label: "Enable notifications",
+                state: RefCell::new(state),
+                click_region: RefCell::new(None),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for CheckBoxIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for CheckBoxIngredient {
+        fn group(&self) -> &str {
+            "Interactive"
+        }
+
+        fn name(&self) -> &str {
+            "CheckBox"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::checkbox"
+        }
+
+        fn description(&self) -> &str {
+            "Toggleable checkbox with label, keyboard activation and mouse click support"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            let region = CheckBox::new(self.label, &state)
+                .style(CheckBoxStyle::unicode())
+                .render_stateful(area, buf);
+            drop(state);
+            *self.click_region.borrow_mut() = Some(region);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            match code {
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    self.state.borrow_mut().toggle();
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let pos = Position::new(event.column, event.row);
+            let hit = self
+                .click_region
+                .borrow()
+                .as_ref()
+                .map(|region| region.contains(event.column, event.row))
+                .unwrap_or_else(|| area.contains(pos));
+            if hit {
+                self.state.borrow_mut().toggle();
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    fn props() -> [PropInfo; 3] {
+        [
+            PropInfo {
+                name: "label",
+                ty: "&str",
+                description: "Text label displayed next to the checkbox",
+            },
+            PropInfo {
+                name: "checked",
+                ty: "bool",
+                description: "Initial checked state",
+            },
+            PropInfo {
+                name: "style",
+                ty: "CheckBoxStyle",
+                description: "Symbol and color preset (ascii, unicode, checkmark)",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(CheckBoxIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(samples[0].source(), "ratatui_interact::components::checkbox");
+        }
+
+        #[test]
+        fn handle_key_should_toggle_state_when_space_or_enter_pressed() {
+            let mut sample = CheckBoxIngredient::new();
+            assert!(!sample.state.borrow().checked);
+            assert!(sample.handle_key(KeyCode::Char(' ')));
+            assert!(sample.state.borrow().checked);
+            assert!(sample.handle_key(KeyCode::Enter));
+            assert!(!sample.state.borrow().checked);
+            assert!(!sample.handle_key(KeyCode::Char('a')));
+        }
+
+        #[test]
+        fn handle_mouse_should_toggle_state_when_left_click_inside_region() {
+            let mut sample = CheckBoxIngredient::new();
+            let area = Rect::new(0, 0, 30, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+
+            assert!(sample.handle_mouse(left_click(2, 0), area));
+            assert!(sample.state.borrow().checked);
+            assert!(!sample.handle_mouse(left_click(29, 0), area));
+        }
+
+        #[test]
+        fn render_should_draw_unchecked_symbol_when_state_is_unchecked() {
+            let sample = CheckBoxIngredient::new();
+            let area = Rect::new(0, 0, 30, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "☐");
+            assert_eq!(buf[(2, 0)].symbol(), "E");
+        }
+    }
+}

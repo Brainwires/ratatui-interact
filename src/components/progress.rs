@@ -264,3 +264,130 @@ mod tests {
         // Just verify it doesn't panic
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{Progress, ProgressStyle};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::widgets::Widget;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct ProgressIngredient {
+        ratio: f64,
+        label: &'static str,
+        steps: Option<(usize, usize)>,
+        style: ProgressStyle,
+    }
+
+    impl ProgressIngredient {
+        pub fn new() -> Self {
+            Self {
+                ratio: 0.75,
+                label: "Processing",
+                steps: None,
+                style: ProgressStyle::success(),
+            }
+        }
+    }
+
+    impl Default for ProgressIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for ProgressIngredient {
+        fn group(&self) -> &str {
+            "Display"
+        }
+
+        fn name(&self) -> &str {
+            "Progress"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::progress"
+        }
+
+        fn description(&self) -> &str {
+            "Styled progress bar with label, percentage and optional step counter"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "ratio",
+                    ty: "f64",
+                    description: "Progress value from 0.0 to 1.0",
+                },
+                PropInfo {
+                    name: "label",
+                    ty: "&str",
+                    description: "Optional label text shown on the bar",
+                },
+                PropInfo {
+                    name: "steps",
+                    ty: "(usize, usize)",
+                    description: "Optional step counter (current, total)",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "ProgressStyle",
+                    description: "Filled/unfilled colors, label style and border",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let mut progress = Progress::new(self.ratio)
+                .label(self.label)
+                .style(self.style.clone());
+            if let Some((current, total)) = self.steps {
+                progress = progress.steps(current, total);
+            }
+            progress.render(area, buf);
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(ProgressIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::progress"
+            );
+        }
+
+        #[test]
+        fn render_should_draw_border_when_style_is_bordered() {
+            let sample = ProgressIngredient::new();
+            let area = Rect::new(0, 0, 40, 3);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "┌");
+            assert_eq!(buf[(area.width - 1, area.height - 1)].symbol(), "┘");
+        }
+
+        #[test]
+        fn render_should_draw_label_when_area_fits() {
+            let sample = ProgressIngredient::new();
+            let area = Rect::new(0, 0, 40, 3);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            let row: String = (0..area.width)
+                .map(|x| buf[(x, 1)].symbol().to_string())
+                .collect();
+            assert!(row.contains("Processing (75%)"));
+        }
+    }
+}

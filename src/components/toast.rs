@@ -468,3 +468,122 @@ mod tests {
         // Should not panic
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{Toast, ToastStyle};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct ToastIngredient {
+        name: &'static str,
+        message: String,
+        style: ToastStyle,
+        max_width: u16,
+    }
+
+    impl ToastIngredient {
+        pub fn new(name: &'static str, message: &str, style: ToastStyle) -> Self {
+            Self {
+                name,
+                message: message.to_string(),
+                style,
+                max_width: 60,
+            }
+        }
+    }
+
+    impl Default for ToastIngredient {
+        fn default() -> Self {
+            Self::new("Toast - Info", "File saved successfully!", ToastStyle::Info)
+        }
+    }
+
+    impl Ingredient for ToastIngredient {
+        fn group(&self) -> &str {
+            "Display"
+        }
+
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::toast"
+        }
+
+        fn description(&self) -> &str {
+            "Transient toast notification popup with styled border, auto-dismiss and centering"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "message",
+                    ty: "&str",
+                    description: "Notification message text",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "ToastStyle",
+                    description: "Info, Success, Warning or Error border style",
+                },
+                PropInfo {
+                    name: "max_width",
+                    ty: "u16",
+                    description: "Maximum toast width in cells",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            Toast::new(&self.message)
+                .style(self.style)
+                .max_width(self.max_width)
+                .render_with_clear(area, buf);
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![
+            Box::new(ToastIngredient::default()),
+            Box::new(ToastIngredient::new(
+                "Toast - Error",
+                "Error: failed to save file",
+                ToastStyle::Error,
+            )),
+        ]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_two_samples_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 2);
+        }
+
+        #[test]
+        fn source_should_match_component_path_when_queried() {
+            let sample = ToastIngredient::default();
+            assert_eq!(sample.source(), "ratatui_interact::components::toast");
+            assert_eq!(sample.group(), "Display");
+            assert!(!sample.interactive());
+            assert!(!sample.animated());
+        }
+
+        #[test]
+        fn render_should_draw_message_when_area_fits() {
+            let sample = ToastIngredient::new("Info", "Hello toast", ToastStyle::Info);
+            let area = Rect::new(0, 0, 40, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+            assert!(content.contains("Hello toast"));
+            assert_eq!(buf[(10, 3)].symbol(), "┌");
+        }
+    }
+}

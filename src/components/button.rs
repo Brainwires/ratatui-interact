@@ -718,3 +718,197 @@ mod tests {
         assert_eq!(style.bg, Some(button.style.toggled_bg));
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{Button, ButtonAction, ButtonState, ButtonStyle, ButtonVariant};
+    use crate::events::is_left_click;
+    use crate::traits::ClickRegion;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::Rect;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct ButtonIngredient {
+        label: String,
+        variant: ButtonVariant,
+        style: ButtonStyle,
+        state: ButtonState,
+        region: RefCell<Option<ClickRegion<ButtonAction>>>,
+    }
+
+    impl ButtonIngredient {
+        pub fn new(label: &str, variant: ButtonVariant, style: ButtonStyle) -> Self {
+            Self {
+                label: label.to_string(),
+                variant,
+                style,
+                state: ButtonState::enabled(),
+                region: RefCell::new(None),
+            }
+        }
+
+        /// Activate the button: toggle for Toggle variant, pressed otherwise.
+        fn activate(&mut self) {
+            if !self.state.enabled {
+                return;
+            }
+            match self.variant {
+                ButtonVariant::Toggle => self.state.toggle(),
+                _ => self.state.set_pressed(true),
+            }
+        }
+    }
+
+    impl Default for ButtonIngredient {
+        fn default() -> Self {
+            Self::new("Submit", ButtonVariant::SingleLine, ButtonStyle::primary())
+        }
+    }
+
+    impl Ingredient for ButtonIngredient {
+        fn group(&self) -> &str {
+            "Interactive"
+        }
+
+        fn name(&self) -> &str {
+            match self.variant {
+                ButtonVariant::Toggle => "Button - Toggle",
+                _ => "Button",
+            }
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::button"
+        }
+
+        fn description(&self) -> &str {
+            "Clickable button with single-line, block, icon+text, toggle and minimal styles"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "label",
+                    ty: "&str",
+                    description: "Button text",
+                },
+                PropInfo {
+                    name: "variant",
+                    ty: "ButtonVariant",
+                    description: "SingleLine, Block, IconText, Toggle or Minimal",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "ButtonStyle",
+                    description: "Colors for focused, pressed, toggled and disabled states",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let region = Button::new(&self.label, &self.state)
+                .variant(self.variant)
+                .style(self.style.clone())
+                .render_stateful(area, buf);
+            *self.region.borrow_mut() = Some(region);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            match code {
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    self.activate();
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, _area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let hit = self
+                .region
+                .borrow()
+                .as_ref()
+                .map(|r| r.contains(event.column, event.row))
+                .unwrap_or(false);
+            if hit {
+                self.activate();
+            }
+            hit
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![
+            Box::new(ButtonIngredient::new(
+                "Submit",
+                ButtonVariant::SingleLine,
+                ButtonStyle::primary(),
+            )),
+            Box::new(ButtonIngredient::new(
+                "Dark Mode",
+                ButtonVariant::Toggle,
+                ButtonStyle::default(),
+            )),
+        ]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn render_should_draw_label_when_area_fits() {
+            let sample = ButtonIngredient::default();
+            let area = Rect::new(0, 0, 8, 1); // exact width of " Submit "
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(1, 0)].symbol(), "S"); // " Submit "
+        }
+
+        #[test]
+        fn handle_key_should_toggle_state_when_activate_key_pressed() {
+            let mut sample = ButtonIngredient::new(
+                "Dark Mode",
+                ButtonVariant::Toggle,
+                ButtonStyle::default(),
+            );
+            assert!(!sample.state.toggled);
+            assert!(sample.handle_key(KeyCode::Enter));
+            assert!(sample.state.toggled);
+            assert!(sample.handle_key(KeyCode::Char(' ')));
+            assert!(!sample.state.toggled);
+        }
+
+        #[test]
+        fn handle_mouse_should_press_button_when_left_click_inside_region() {
+            let mut sample = ButtonIngredient::default();
+            let area = Rect::new(0, 0, 20, 1);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert!(!sample.state.pressed);
+            assert!(sample.handle_mouse(left_click(2, 0), area));
+            assert!(sample.state.pressed);
+            // Click outside the stored region is not consumed.
+            assert!(!sample.handle_mouse(left_click(2, 5), area));
+        }
+    }
+}

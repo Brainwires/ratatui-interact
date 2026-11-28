@@ -1929,3 +1929,212 @@ mod tests {
         viewer.render(Rect::new(0, 0, 120, 20), &mut buf);
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{
+        handle_diff_viewer_key, handle_diff_viewer_mouse, DiffData, DiffViewMode, DiffViewer,
+        DiffViewerAction, DiffViewerState, DiffViewerStyle,
+    };
+    use crate::events::is_left_click;
+    use crate::traits::ClickRegion;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    const SAMPLE_DIFF: &str = r#"--- a/file.txt
++++ b/file.txt
+@@ -1,5 +1,6 @@
+ context line 1
+-removed line
++added line
++another added line
+ context line 2
+ context line 3
+"#;
+
+    pub struct DiffViewerIngredient {
+        sample_name: &'static str,
+        state: RefCell<DiffViewerState>,
+        style: DiffViewerStyle,
+        click_region: RefCell<Option<ClickRegion<DiffViewerAction>>>,
+        pub props: [PropInfo; 4],
+    }
+
+    impl DiffViewerIngredient {
+        pub fn new() -> Self {
+            Self::with_sample("DiffViewer - Unified", DiffViewMode::Unified, DiffViewerStyle::default())
+        }
+
+        pub fn side_by_side() -> Self {
+            Self::with_sample(
+                "DiffViewer - Side-by-Side",
+                DiffViewMode::SideBySide,
+                DiffViewerStyle::high_contrast(),
+            )
+        }
+
+        fn with_sample(
+            sample_name: &'static str,
+            mode: DiffViewMode,
+            style: DiffViewerStyle,
+        ) -> Self {
+            let mut state = DiffViewerState::new(DiffData::from_unified_diff(SAMPLE_DIFF));
+            state.view_mode = mode;
+            Self {
+                sample_name,
+                state: RefCell::new(state),
+                style,
+                click_region: RefCell::new(None),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for DiffViewerIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for DiffViewerIngredient {
+        fn group(&self) -> &str {
+            "Viewer"
+        }
+
+        fn name(&self) -> &str {
+            self.sample_name
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::diff_viewer"
+        }
+
+        fn description(&self) -> &str {
+            "Scrollable diff viewer with unified and side-by-side modes, hunk navigation, search and mouse wheel scrolling"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            let viewer = DiffViewer::new(&state)
+                .title("Changes")
+                .style(self.style.clone())
+                .show_line_numbers(true)
+                .show_stats(true);
+            viewer.render(area, buf);
+            drop(state);
+            *self.click_region.borrow_mut() =
+                Some(ClickRegion::new(area, DiffViewerAction::ToggleViewMode));
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            handle_diff_viewer_key(&mut self.state.borrow_mut(), &key)
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if is_left_click(&event) {
+                let pos = Position::new(event.column, event.row);
+                return self
+                    .click_region
+                    .borrow()
+                    .as_ref()
+                    .map(|region| region.contains(event.column, event.row))
+                    .unwrap_or_else(|| area.contains(pos));
+            }
+            match event.kind {
+                MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                    handle_diff_viewer_mouse(&mut self.state.borrow_mut(), &event);
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
+
+    fn props() -> [PropInfo; 4] {
+        [
+            PropInfo {
+                name: "diff",
+                ty: "DiffData",
+                description: "Parsed unified diff data (paths, hunks, typed lines)",
+            },
+            PropInfo {
+                name: "view_mode",
+                ty: "DiffViewMode",
+                description: "Unified (+/- list) or SideBySide (parallel columns)",
+            },
+            PropInfo {
+                name: "show_line_numbers",
+                ty: "bool",
+                description: "Whether to render old/new line number gutters",
+            },
+            PropInfo {
+                name: "show_stats",
+                ty: "bool",
+                description: "Whether the border title includes +additions/-deletions counts",
+            },
+        ]
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![
+            Box::new(DiffViewerIngredient::new()),
+            Box::new(DiffViewerIngredient::side_by_side()),
+        ]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_unified_and_side_by_side_samples_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 2);
+            assert_eq!(samples[0].name(), "DiffViewer - Unified");
+            assert_eq!(samples[1].name(), "DiffViewer - Side-by-Side");
+            for sample in &samples {
+                assert_eq!(
+                    sample.source(),
+                    "ratatui_interact::components::diff_viewer"
+                );
+                assert_eq!(sample.group(), "Viewer");
+                assert!(sample.interactive());
+            }
+        }
+
+        #[test]
+        fn render_should_draw_title_hunk_header_and_status_bar_when_area_is_rendered() {
+            let sample = DiffViewerIngredient::new();
+            let area = Rect::new(0, 0, 80, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            let top_row: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+            assert!(top_row.contains("Changes"));
+            assert!(top_row.contains("(+2 -1)"));
+            assert_eq!(buf[(1, 1)].symbol(), "@"); // hunk header "@@ -1,5 +1,6 @@"
+            let bottom_row: String = (0..area.width).map(|x| buf[(x, 9)].symbol()).collect();
+            assert!(bottom_row.contains("Unified"));
+        }
+
+        #[test]
+        fn handle_key_should_toggle_view_mode_when_v_key_pressed() {
+            let mut sample = DiffViewerIngredient::new();
+            assert_eq!(sample.state.borrow().view_mode, DiffViewMode::Unified);
+            assert!(sample.handle_key(KeyCode::Char('v')));
+            assert_eq!(sample.state.borrow().view_mode, DiffViewMode::SideBySide);
+        }
+    }
+}

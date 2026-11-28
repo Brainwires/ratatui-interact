@@ -567,3 +567,240 @@ mod tests {
         assert_eq!(footer.len(), 2); // Empty line + spans line
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{key_hints_footer, ListPicker, ListPickerState, ListPickerStyle};
+    use crate::events::is_left_click;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Margin, Position, Rect};
+    use ratatui::text::Line;
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct ListPickerIngredient {
+        items: Vec<String>,
+        state: RefCell<ListPickerState>,
+        item_rows: RefCell<Vec<(usize, Rect)>>,
+        viewport: RefCell<u16>,
+    }
+
+    impl ListPickerIngredient {
+        pub fn new() -> Self {
+            let items = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta"]
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>();
+            let total = items.len();
+            Self {
+                items,
+                state: RefCell::new(ListPickerState::new(total)),
+                item_rows: RefCell::new(Vec::new()),
+                viewport: RefCell::new(0),
+            }
+        }
+    }
+
+    impl Default for ListPickerIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for ListPickerIngredient {
+        fn group(&self) -> &str {
+            "Navigation"
+        }
+
+        fn name(&self) -> &str {
+            "ListPicker"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::list_picker"
+        }
+
+        fn description(&self) -> &str {
+            "Scrollable list with selection cursor, keyboard navigation and mouse selection"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "items",
+                    ty: "&[T]",
+                    description: "Items to pick from",
+                },
+                PropInfo {
+                    name: "title",
+                    ty: "&str",
+                    description: "Optional title shown above the items",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "ListPickerStyle",
+                    description: "Indicator preset (arrow, bracket, checkbox)",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let style = ListPickerStyle::arrow();
+            let footer = key_hints_footer(&[("↑/k", "Up"), ("↓/j", "Down"), ("Enter", "Select")]);
+            let state = self.state.borrow();
+            let picker = ListPicker::new(&self.items, &state)
+                .title("Choose an option")
+                .style(style.clone())
+                .footer(footer.clone())
+                .render_item(|item, _idx, _selected| vec![Line::from(item.clone())]);
+            picker.render(area, buf);
+
+            // Record the visible item rows for mouse hit-testing.
+            let inner = if style.bordered {
+                area.inner(Margin::new(1, 1))
+            } else {
+                area
+            };
+            let header_lines: u16 = 2; // title + blank line
+            let footer_lines = footer.len() as u16;
+            let available = inner.height.saturating_sub(header_lines + footer_lines);
+            *self.viewport.borrow_mut() = available;
+            let scroll = state.scroll as usize;
+            let rows = (0..available)
+                .map(|i| scroll + i as usize)
+                .take_while(|idx| *idx < self.items.len())
+                .enumerate()
+                .map(|(i, idx)| {
+                    (
+                        idx,
+                        Rect::new(inner.x, inner.y + header_lines + i as u16, inner.width, 1),
+                    )
+                })
+                .collect();
+            *self.item_rows.borrow_mut() = rows;
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let viewport = *self.viewport.borrow() as usize;
+            let mut state = self.state.borrow_mut();
+            match code {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    state.select_prev();
+                    state.ensure_visible(viewport);
+                    true
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    state.select_next();
+                    state.ensure_visible(viewport);
+                    true
+                }
+                KeyCode::Home => {
+                    state.select_first();
+                    state.ensure_visible(viewport);
+                    true
+                }
+                KeyCode::End => {
+                    state.select_last();
+                    state.ensure_visible(viewport);
+                    true
+                }
+                KeyCode::Enter => true,
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let pos = Position::new(event.column, event.row);
+            if !area.contains(pos) {
+                return false;
+            }
+            let hit = self
+                .item_rows
+                .borrow()
+                .iter()
+                .find(|(_, row)| row.contains(pos))
+                .map(|(idx, _)| *idx);
+            if let Some(idx) = hit {
+                self.state.borrow_mut().select(idx);
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(ListPickerIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::list_picker"
+            );
+        }
+
+        #[test]
+        fn handle_key_should_move_selection_when_arrow_or_jk_pressed() {
+            let mut sample = ListPickerIngredient::new();
+            assert_eq!(sample.state.borrow().selected_index, 0);
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().selected_index, 1);
+            assert!(sample.handle_key(KeyCode::Char('j')));
+            assert_eq!(sample.state.borrow().selected_index, 2);
+            assert!(sample.handle_key(KeyCode::Up));
+            assert_eq!(sample.state.borrow().selected_index, 1);
+            assert!(!sample.handle_key(KeyCode::Char('a')));
+        }
+
+        #[test]
+        fn render_should_draw_indicator_on_selected_row_when_rendered() {
+            let sample = ListPickerIngredient::new();
+            let area = Rect::new(0, 0, 30, 12);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // Border on row 0, title on row 1, blank on row 2, first item on row 3.
+            assert_eq!(buf[(1, 3)].symbol(), "▶");
+            assert_eq!(buf[(3, 3)].symbol(), "A");
+        }
+
+        #[test]
+        fn handle_mouse_should_select_item_when_item_row_left_clicked() {
+            let mut sample = ListPickerIngredient::new();
+            let area = Rect::new(0, 0, 30, 12);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // Second item row (y = 4) maps to index 1.
+            assert!(sample.handle_mouse(left_click(2, 4), area));
+            assert_eq!(sample.state.borrow().selected_index, 1);
+            // Title row is not an item row.
+            assert!(!sample.handle_mouse(left_click(2, 1), area));
+        }
+    }
+}

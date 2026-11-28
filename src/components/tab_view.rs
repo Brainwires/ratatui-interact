@@ -1175,3 +1175,192 @@ mod tests {
         assert!(state.tab_bar_focused);
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{
+        Tab, TabPosition, TabView, TabViewAction, TabViewState, TabViewStyle, handle_tab_view_key,
+        handle_tab_view_mouse,
+    };
+    use crate::events::is_left_click;
+    use crate::traits::ClickRegionRegistry;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::widgets::{Paragraph, Widget};
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct TabViewIngredient {
+        tabs: Vec<Tab<'static>>,
+        state: RefCell<TabViewState>,
+        regions: RefCell<ClickRegionRegistry<TabViewAction>>,
+    }
+
+    impl TabViewIngredient {
+        pub fn new() -> Self {
+            let tabs = vec![
+                Tab::new("General"),
+                Tab::new("Network").badge("3"),
+                Tab::new("Security"),
+            ];
+            let mut state = TabViewState::new(tabs.len());
+            state.focused = true;
+            Self {
+                tabs,
+                state: RefCell::new(state),
+                regions: RefCell::new(ClickRegionRegistry::new()),
+            }
+        }
+    }
+
+    impl Default for TabViewIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for TabViewIngredient {
+        fn group(&self) -> &str {
+            "Layout"
+        }
+
+        fn name(&self) -> &str {
+            "TabView"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::tab_view"
+        }
+
+        fn description(&self) -> &str {
+            "Tab bar with switchable content panes, keyboard navigation and mouse click support"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "tabs",
+                    ty: "&[Tab]",
+                    description: "Tab labels with optional icon and badge",
+                },
+                PropInfo {
+                    name: "state",
+                    ty: "TabViewState",
+                    description: "Selected index, scroll offset and tab-bar/content focus",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "TabViewStyle",
+                    description: "Tab bar position (top/bottom/left/right) and style presets",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            let mut registry = ClickRegionRegistry::new();
+            TabView::new(&self.tabs, &state)
+                .style(TabViewStyle::top())
+                .content(|idx, content_area, buf| {
+                    let text = match idx {
+                        0 => "General settings content",
+                        1 => "Network configuration content",
+                        _ => "Security options content",
+                    };
+                    Paragraph::new(text).render(content_area, buf);
+                })
+                .render_with_registry(area, buf, &mut registry);
+            drop(state);
+            *self.regions.borrow_mut() = registry;
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            let mut state = self.state.borrow_mut();
+            handle_tab_view_key(&mut state, &key, TabPosition::Top)
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            if !area.contains(Position::new(event.column, event.row)) {
+                return false;
+            }
+            let registry = self.regions.borrow();
+            let mut state = self.state.borrow_mut();
+            handle_tab_view_mouse(&mut state, &registry, &event).is_some()
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(TabViewIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::tab_view"
+            );
+            assert_eq!(samples[0].group(), "Layout");
+        }
+
+        #[test]
+        fn render_should_draw_tab_bar_and_bordered_content_when_rendered() {
+            let sample = TabViewIngredient::new();
+            let area = Rect::new(0, 0, 40, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // Tab bar row 0: selected-tab indicator, labels and badge.
+            assert_eq!(buf[(0, 0)].symbol(), "▸");
+            assert_eq!(buf[(2, 0)].symbol(), "G");
+            assert_eq!(buf[(14, 0)].symbol(), "N");
+            assert_eq!(buf[(23, 0)].symbol(), "3");
+            assert_eq!(buf[(29, 0)].symbol(), "S");
+            // Bordered content area below the tab bar.
+            assert_eq!(buf[(0, 1)].symbol(), "┌");
+            assert_eq!(buf[(1, 2)].symbol(), "G");
+        }
+
+        #[test]
+        fn handle_mouse_should_select_tab_when_tab_region_clicked() {
+            let mut sample = TabViewIngredient::new();
+            let area = Rect::new(0, 0, 40, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+
+            // Click on the "Network" tab region (row 0).
+            assert!(sample.handle_mouse(left_click(14, 0), area));
+            assert_eq!(sample.state.borrow().selected_index, 1);
+
+            // Keyboard delegation also switches tabs.
+            assert!(sample.handle_key(KeyCode::Right));
+            assert_eq!(sample.state.borrow().selected_index, 2);
+
+            // A click in the content area hits no tab region.
+            assert!(!sample.handle_mouse(left_click(14, 5), area));
+        }
+    }
+}

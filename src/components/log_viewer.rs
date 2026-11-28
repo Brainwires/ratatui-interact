@@ -803,3 +803,237 @@ mod tests {
         viewer.render(Rect::new(0, 0, 40, 10), &mut buf);
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{LogViewer, LogViewerState};
+    use crate::events::{get_scroll, is_left_click};
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct LogViewerIngredient {
+        state: RefCell<LogViewerState>,
+        content_area: RefCell<Rect>,
+    }
+
+    impl LogViewerIngredient {
+        pub fn new() -> Self {
+            let content = vec![
+                "[INFO] Application started".into(),
+                "[DEBUG] Loading config from /etc/app/config.toml".into(),
+                "[INFO] Connected to database".into(),
+                "[WARN] Config file not found, using defaults".into(),
+                "[ERROR] Connection failed: timeout after 30s".into(),
+                "[INFO] Retrying connection (1/3)...".into(),
+                "[DEBUG] DNS resolved: db.internal -> 10.0.0.5".into(),
+                "[ERROR] Connection failed: timeout after 30s".into(),
+                "[INFO] Retrying connection (2/3)...".into(),
+                "[OK] Connection established".into(),
+                "[INFO] Listening on 0.0.0.0:8080".into(),
+                "[TRACE] Request id=42 received".into(),
+                "[DEBUG] Handling GET /api/status".into(),
+                "[INFO] Request id=42 completed in 12ms".into(),
+                "[WARN] Slow query detected (312ms)".into(),
+                "[ERROR] Failed to write cache: disk full".into(),
+                "[INFO] Shutting down gracefully".into(),
+            ];
+            Self {
+                state: RefCell::new(LogViewerState::new(content)),
+                content_area: RefCell::new(Rect::new(0, 0, 0, 0)),
+            }
+        }
+    }
+
+    impl Default for LogViewerIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for LogViewerIngredient {
+        fn group(&self) -> &str {
+            "Viewer"
+        }
+
+        fn name(&self) -> &str {
+            "LogViewer"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::log_viewer"
+        }
+
+        fn description(&self) -> &str {
+            "Scrollable log viewer with line numbers, log-level colors, search and keyboard/mouse navigation"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "content",
+                    ty: "Vec<String>",
+                    description: "Log lines to display in the viewer",
+                },
+                PropInfo {
+                    name: "title",
+                    ty: "&str",
+                    description: "Title shown in the border",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "LogViewerStyle",
+                    description: "Line numbers, log-level colors and search highlight styles",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let search_active = self.state.borrow().search.active;
+            // Rows reserved below the bordered content: status bar (+ search bar).
+            let reserved = if search_active { 2 } else { 1 };
+            let height = area.height.saturating_sub(reserved + 2);
+            let width = area.width.saturating_sub(2);
+            let content_area = Rect::new(area.x + 1, area.y + 1, width, height);
+            {
+                let mut state = self.state.borrow_mut();
+                state.visible_height = height.max(1) as usize;
+                state.visible_width = width as usize;
+                LogViewer::new(&state)
+                    .title("app.log")
+                    .show_line_numbers(true)
+                    .render(area, buf);
+            }
+            *self.content_area.borrow_mut() = content_area;
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let mut state = self.state.borrow_mut();
+            match code {
+                KeyCode::Up => {
+                    state.scroll_up();
+                    true
+                }
+                KeyCode::Down => {
+                    state.scroll_down();
+                    true
+                }
+                KeyCode::PageUp => {
+                    state.page_up();
+                    true
+                }
+                KeyCode::PageDown => {
+                    state.page_down();
+                    true
+                }
+                KeyCode::Home => {
+                    state.go_to_top();
+                    true
+                }
+                KeyCode::End => {
+                    state.go_to_bottom();
+                    true
+                }
+                KeyCode::Char('/') => {
+                    state.start_search();
+                    true
+                }
+                KeyCode::Char('n') => {
+                    state.next_match();
+                    true
+                }
+                KeyCode::Char('N') => {
+                    state.prev_match();
+                    true
+                }
+                KeyCode::Esc if state.search.active => {
+                    state.cancel_search();
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            let pos = Position::new(event.column, event.row);
+            if !area.contains(pos) {
+                return false;
+            }
+            if is_left_click(&event) {
+                let content_area = self.content_area.borrow();
+                if !content_area.contains(pos) {
+                    return false;
+                }
+                let line = (pos.y - content_area.y) as usize + self.state.borrow().scroll_y;
+                self.state.borrow_mut().go_to_line(line);
+                return true;
+            }
+            if let Some(direction) = get_scroll(&event) {
+                let mut state = self.state.borrow_mut();
+                if direction < 0 {
+                    state.scroll_up();
+                } else {
+                    state.scroll_down();
+                }
+                return true;
+            }
+            false
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(LogViewerIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::log_viewer"
+            );
+            assert_eq!(samples[0].group(), "Viewer");
+        }
+
+        #[test]
+        fn render_should_draw_title_line_numbers_and_status_when_area_is_rendered() {
+            let sample = LogViewerIngredient::new();
+            let area = Rect::new(0, 0, 80, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            let top_row: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+            assert!(top_row.contains("app.log")); // border title
+            assert_eq!(buf[(6, 1)].symbol(), "1"); // line number of first log line
+            assert_eq!(buf[(8, 1)].symbol(), "["); // "[INFO] Application started"
+            let status_row: String = (0..area.width).map(|x| buf[(x, 9)].symbol()).collect();
+            assert!(status_row.contains("Line 1/17")); // status bar
+        }
+
+        #[test]
+        fn handle_key_should_scroll_when_navigation_keys_pressed() {
+            let mut sample = LogViewerIngredient::new();
+            let area = Rect::new(0, 0, 40, 10);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf); // sets visible_height = 7
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().scroll_y, 1);
+            assert!(sample.handle_key(KeyCode::PageDown));
+            assert_eq!(sample.state.borrow().scroll_y, 8); // 1 + 7, clamped to 17 - 7
+            assert!(sample.handle_key(KeyCode::Up));
+            assert_eq!(sample.state.borrow().scroll_y, 7);
+            assert!(!sample.handle_key(KeyCode::Char('x')));
+        }
+    }
+}

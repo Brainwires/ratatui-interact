@@ -804,3 +804,226 @@ mod tests {
         assert!(tree.flatten_visible().is_empty());
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{get_selected_id, TreeNode, TreeStyle, TreeView, TreeViewState};
+    use crate::events::is_left_click;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, MouseEvent};
+    use ratatui::layout::{Position, Rect};
+    use ratatui::widgets::Widget;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    pub struct TreeViewIngredient {
+        nodes: Vec<TreeNode<&'static str>>,
+        state: RefCell<TreeViewState>,
+        area: RefCell<Rect>,
+    }
+
+    impl TreeViewIngredient {
+        pub fn new() -> Self {
+            let nodes = vec![
+                TreeNode::new("src", "src").with_children(vec![
+                    TreeNode::new("src/main.rs", "main.rs"),
+                    TreeNode::new("src/lib.rs", "lib.rs"),
+                ]),
+                TreeNode::new("Cargo.toml", "Cargo.toml"),
+                TreeNode::new("README.md", "README.md"),
+            ];
+            Self {
+                nodes,
+                state: RefCell::new(TreeViewState::new()),
+                area: RefCell::new(Rect::new(0, 0, 0, 0)),
+            }
+        }
+
+        fn visible_count(&self) -> usize {
+            let state = self.state.borrow();
+            TreeView::new(&self.nodes, &state).visible_count()
+        }
+    }
+
+    impl Default for TreeViewIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for TreeViewIngredient {
+        fn group(&self) -> &str {
+            "Navigation"
+        }
+
+        fn name(&self) -> &str {
+            "TreeView"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::tree_view"
+        }
+
+        fn description(&self) -> &str {
+            "Collapsible tree view with keyboard navigation, selection and mouse support"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "nodes",
+                    ty: "Vec<TreeNode<T>>",
+                    description: "Hierarchical nodes with id, data and children",
+                },
+                PropInfo {
+                    name: "state",
+                    ty: "TreeViewState",
+                    description: "Collapsed node ids, selected index and scroll offset",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "TreeStyle",
+                    description: "Icons, connectors, cursor and item styles",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            TreeView::new(&self.nodes, &state)
+                .render_item(|node, _is_selected| node.data.to_string())
+                .style(TreeStyle::minimal())
+                .render(area, buf);
+            drop(state);
+            *self.area.borrow_mut() = area;
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let count = self.visible_count();
+            let viewport = self.area.borrow().height as usize;
+            let mut state = self.state.borrow_mut();
+            match code {
+                KeyCode::Up => {
+                    state.select_prev();
+                }
+                KeyCode::Down => {
+                    state.select_next(count);
+                }
+                KeyCode::Left => {
+                    if let Some(id) = get_selected_id(&self.nodes, &state) {
+                        state.collapse(&id);
+                    }
+                }
+                KeyCode::Right => {
+                    if let Some(id) = get_selected_id(&self.nodes, &state) {
+                        state.expand(&id);
+                    }
+                }
+                KeyCode::Enter => {
+                    if let Some(id) = get_selected_id(&self.nodes, &state) {
+                        state.toggle_collapsed(&id);
+                    }
+                }
+                _ => return false,
+            }
+            state.ensure_visible(viewport);
+            true
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if !is_left_click(&event) {
+                return false;
+            }
+            let pos = Position::new(event.column, event.row);
+            if !area.contains(pos) {
+                return false;
+            }
+            let mut state = self.state.borrow_mut();
+            let count = TreeView::new(&self.nodes, &state).visible_count();
+            let index = (event.row - area.y) as usize + state.scroll as usize;
+            if index < count {
+                state.selected_index = index;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(TreeViewIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::tree_view"
+            );
+            assert_eq!(samples[0].group(), "Navigation");
+        }
+
+        #[test]
+        fn render_should_draw_tree_nodes_when_rendered() {
+            let sample = TreeViewIngredient::new();
+            let area = Rect::new(0, 0, 30, 5);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), ">");
+            assert_eq!(buf[(2, 0)].symbol(), "▼");
+            assert_eq!(buf[(4, 0)].symbol(), "s");
+            assert_eq!(buf[(6, 1)].symbol(), "m");
+            assert_eq!(buf[(2, 3)].symbol(), "C");
+        }
+
+        #[test]
+        fn handle_key_should_navigate_and_collapse_when_arrows_and_enter_pressed() {
+            let mut sample = TreeViewIngredient::new();
+            let area = Rect::new(0, 0, 30, 5);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+
+            assert!(sample.handle_key(KeyCode::Enter));
+            assert!(sample.state.borrow().is_collapsed("src"));
+
+            assert!(sample.handle_key(KeyCode::Down));
+            assert_eq!(sample.state.borrow().selected_index, 1);
+            assert!(sample.handle_key(KeyCode::Up));
+            assert_eq!(sample.state.borrow().selected_index, 0);
+            assert!(!sample.handle_key(KeyCode::Char('a')));
+        }
+
+        #[test]
+        fn handle_mouse_should_select_row_when_left_click_inside_area() {
+            let mut sample = TreeViewIngredient::new();
+            let area = Rect::new(0, 0, 30, 5);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+
+            assert!(sample.handle_mouse(left_click(4, 2), area));
+            assert_eq!(sample.state.borrow().selected_index, 2);
+            assert!(!sample.handle_mouse(left_click(4, 9), area));
+        }
+    }
+}
+

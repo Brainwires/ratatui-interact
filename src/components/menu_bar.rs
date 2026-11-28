@@ -1898,3 +1898,289 @@ mod tests {
         assert!(state.submenu_highlighted.is_some());
     }
 }
+
+#[cfg(feature = "pantry")]
+pub mod ingredient {
+    use super::{
+        Menu, MenuBar, MenuBarClickTarget, MenuBarItem, MenuBarState, MenuBarStyle,
+        handle_menu_bar_key, handle_menu_bar_mouse,
+    };
+    use crate::components::is_context_menu_trigger;
+    use crate::events::{is_left_click, is_mouse_move};
+    use crate::traits::ClickRegion;
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+    use ratatui::layout::Rect;
+    use std::cell::RefCell;
+    use tui_pantry::{Ingredient, PropInfo};
+
+    /// Render a frame-based component into a `Buffer` by drawing it through a
+    /// `TestBackend`-backed `Terminal` and copying the cells into `buf` at `area`.
+    fn render_via_frame(area: Rect, buf: &mut Buffer, draw: impl FnOnce(&mut ratatui::Frame)) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let backend = ratatui::backend::TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).expect("test backend");
+        terminal.draw(|frame| draw(frame)).expect("draw");
+        let src = terminal.backend().buffer();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                buf[(area.x + x, area.y + y)] = src[(x, y)].clone();
+            }
+        }
+    }
+
+    /// Translate a rect rendered in a (0, 0)-based screen to absolute terminal coords.
+    fn offset_rect(rect: Rect, ox: u16, oy: u16) -> Rect {
+        Rect::new(rect.x + ox, rect.y + oy, rect.width, rect.height)
+    }
+
+    pub struct MenuBarIngredient {
+        menus: Vec<Menu>,
+        state: RefCell<MenuBarState>,
+        bar_area: RefCell<Rect>,
+        dropdown_area: RefCell<Option<Rect>>,
+        regions: RefCell<Vec<ClickRegion<MenuBarClickTarget>>>,
+    }
+
+    impl MenuBarIngredient {
+        pub fn new() -> Self {
+            let menus = vec![
+                Menu::new("File").items(vec![
+                    MenuBarItem::action("new", "New").shortcut("Ctrl+N"),
+                    MenuBarItem::action("open", "Open").shortcut("Ctrl+O"),
+                    MenuBarItem::separator(),
+                    MenuBarItem::submenu(
+                        "Recent",
+                        vec![
+                            MenuBarItem::action("recent-1", "project-a").shortcut("Ctrl+1"),
+                            MenuBarItem::action("recent-2", "project-b"),
+                        ],
+                    ),
+                    MenuBarItem::separator(),
+                    MenuBarItem::action("quit", "Quit").shortcut("Ctrl+Q"),
+                ]),
+                Menu::new("Edit").items(vec![
+                    MenuBarItem::action("undo", "Undo").shortcut("Ctrl+Z"),
+                    MenuBarItem::action("redo", "Redo").shortcut("Ctrl+Y"),
+                    MenuBarItem::separator(),
+                    MenuBarItem::action("cut", "Cut").shortcut("Ctrl+X"),
+                    MenuBarItem::action("copy", "Copy").shortcut("Ctrl+C"),
+                    MenuBarItem::action("paste", "Paste").shortcut("Ctrl+V"),
+                ]),
+                Menu::new("Help").items(vec![MenuBarItem::action("about", "About")]),
+            ];
+            let mut state = MenuBarState::new();
+            state.focused = true;
+            Self {
+                menus,
+                state: RefCell::new(state),
+                bar_area: RefCell::new(Rect::new(0, 0, 0, 0)),
+                dropdown_area: RefCell::new(None),
+                regions: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Default for MenuBarIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for MenuBarIngredient {
+        fn group(&self) -> &str {
+            "Interactive"
+        }
+
+        fn name(&self) -> &str {
+            "MenuBar"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::menu_bar"
+        }
+
+        fn description(&self) -> &str {
+            "Horizontal menu bar with dropdown menus, submenus, keyboard navigation and mouse support"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &[
+                PropInfo {
+                    name: "menus",
+                    ty: "&[Menu]",
+                    description: "Top-level menus with action items, separators and submenus",
+                },
+                PropInfo {
+                    name: "state",
+                    ty: "MenuBarState",
+                    description: "Open/closed state, active menu, highlighted item and scroll offsets",
+                },
+                PropInfo {
+                    name: "style",
+                    ty: "MenuBarStyle",
+                    description: "Bar and dropdown colors with default, light and minimal presets",
+                },
+            ]
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let state = self.state.borrow();
+            render_via_frame(area, buf, |frame| {
+                let screen = Rect::new(0, 0, area.width, area.height);
+                let (bar_area, dropdown_area, regions) = MenuBar::new(&self.menus, &state)
+                    .style(MenuBarStyle::default())
+                    .render_stateful(frame, screen);
+                // Store areas/regions in absolute terminal coordinates for hit-testing.
+                *self.bar_area.borrow_mut() = offset_rect(bar_area, area.x, area.y);
+                *self.dropdown_area.borrow_mut() =
+                    dropdown_area.map(|d| offset_rect(d, area.x, area.y));
+                *self.regions.borrow_mut() = regions
+                    .into_iter()
+                    .map(|r| ClickRegion::new(offset_rect(r.area, area.x, area.y), r.data))
+                    .collect();
+            });
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            let mut state = self.state.borrow_mut();
+            state.focused = true;
+            handle_menu_bar_key(&key, &mut state, &self.menus).is_some()
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if is_context_menu_trigger(&event) {
+                return false;
+            }
+            if !is_left_click(&event) && !is_mouse_move(&event) {
+                return false;
+            }
+            let bar_area = {
+                let stored = self.bar_area.borrow();
+                if stored.width == 0 || stored.height == 0 {
+                    area
+                } else {
+                    *stored
+                }
+            };
+            let dropdown_area = *self.dropdown_area.borrow();
+            let regions = self.regions.borrow();
+            let mut state = self.state.borrow_mut();
+            state.focused = true;
+            handle_menu_bar_mouse(
+                &event,
+                &mut state,
+                bar_area,
+                dropdown_area,
+                &regions,
+                &self.menus,
+            )
+            .is_some()
+        }
+    }
+
+    pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
+        vec![Box::new(MenuBarIngredient::new())]
+    }
+
+    #[cfg(all(test, feature = "pantry"))]
+    mod tests {
+        use super::*;
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+
+        fn left_click(col: u16, row: u16) -> MouseEvent {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }
+        }
+
+        #[test]
+        fn ingredients_should_return_one_sample_when_called() {
+            let samples = ingredients();
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                samples[0].source(),
+                "ratatui_interact::components::menu_bar"
+            );
+            assert_eq!(samples[0].group(), "Interactive");
+            assert!(samples[0].interactive());
+        }
+
+        #[test]
+        fn render_should_draw_menu_labels_when_rendered() {
+            let sample = MenuBarIngredient::new();
+            let area = Rect::new(0, 0, 60, 12);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // Bar row 0: " File " at x=0, " Edit " after 6 + 2 padding at x=8, " Help " at x=16.
+            assert_eq!(buf[(1, 0)].symbol(), "F");
+            assert_eq!(buf[(9, 0)].symbol(), "E");
+            assert_eq!(buf[(17, 0)].symbol(), "H");
+            // No dropdown while closed.
+            assert!(sample.dropdown_area.borrow().is_none());
+        }
+
+        #[test]
+        fn handle_key_should_open_dropdown_when_down_pressed() {
+            let mut sample = MenuBarIngredient::new();
+            let area = Rect::new(0, 0, 60, 12);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+
+            assert!(sample.handle_key(KeyCode::Down));
+            assert!(sample.state.borrow().is_open);
+
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            // Dropdown border directly below the bar, first item "New" inside.
+            assert_eq!(buf[(0, 1)].symbol(), "┌");
+            assert_eq!(buf[(2, 2)].symbol(), "N");
+            // Highlighted first item; Escape closes again.
+            assert!(sample.handle_key(KeyCode::Esc));
+            assert!(!sample.state.borrow().is_open);
+        }
+
+        #[test]
+        fn handle_mouse_should_toggle_menu_when_label_clicked() {
+            let mut sample = MenuBarIngredient::new();
+            let area = Rect::new(0, 0, 60, 12);
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+
+            // Click the "Edit" label (x=8..13, row 0) -> opens the Edit dropdown.
+            assert!(sample.handle_mouse(left_click(9, 0), area));
+            let state = sample.state.borrow();
+            assert!(state.is_open);
+            assert_eq!(state.active_menu, 1);
+            drop(state);
+
+            let mut buf = Buffer::empty(area);
+            sample.render(area, &mut buf);
+            assert_eq!(buf[(8, 1)].symbol(), "┌");
+            assert_eq!(buf[(10, 2)].symbol(), "U");
+
+            // Clicking the same label again closes the menu.
+            assert!(sample.handle_mouse(left_click(9, 0), area));
+            assert!(!sample.state.borrow().is_open);
+
+            // Right click is a context-menu trigger and is ignored.
+            let right_click = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Right),
+                column: 9,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert!(!sample.handle_mouse(right_click, area));
+        }
+    }
+}
