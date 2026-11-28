@@ -898,7 +898,7 @@ mod tests {
 
 #[cfg(feature = "tui-pantry")]
 pub mod ingredient {
-    use super::{Input, InputState, InputStyle};
+    use super::{CursorMode, Input, InputState, InputStyle};
     use crate::events::is_left_click;
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::{KeyCode, MouseEvent};
@@ -1100,6 +1100,106 @@ pub mod ingredient {
         }
     }
 
+    pub struct InputTerminalCursorIngredient {
+        state: InputState,
+        pub props: [PropInfo; 3],
+    }
+
+    impl InputTerminalCursorIngredient {
+        pub fn new() -> Self {
+            let mut state = InputState::new("Type something...");
+            state.focused = true;
+            Self {
+                state,
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for InputTerminalCursorIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for InputTerminalCursorIngredient {
+        fn group(&self) -> &str {
+            "Input"
+        }
+
+        fn name(&self) -> &str {
+            "InputTerminalCursor"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::input"
+        }
+
+        fn description(&self) -> &str {
+            "Single-line text input using the terminal cursor (CursorMode::Terminal)"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let [one_row, _rest] = area.layout(&Layout::vertical([
+                Constraint::Length(3),
+                Constraint::Min(0),
+            ]));
+            let style = InputStyle::default().cursor_mode(CursorMode::Terminal);
+            Input::new(&self.state)
+                .label("Input")
+                .placeholder("Type something...")
+                .style(style.clone())
+                .render_stateful(one_row, buf);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            match code {
+                KeyCode::Char(c) => {
+                    self.state.insert_char(c);
+                    true
+                }
+                KeyCode::Backspace => {
+                    self.state.delete_char_backward();
+                    true
+                }
+                KeyCode::Left => {
+                    self.state.move_left();
+                    true
+                }
+                KeyCode::Right => {
+                    self.state.move_right();
+                    true
+                }
+                KeyCode::Home => {
+                    self.state.move_home();
+                    true
+                }
+                KeyCode::End => {
+                    self.state.move_end();
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if is_left_click(&event) && area.contains(Position::new(event.column, event.row)) {
+                self.state.focused = true;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
     fn props() -> [PropInfo; 3] {
         [
             PropInfo {
@@ -1124,6 +1224,7 @@ pub mod ingredient {
         vec![
             Box::new(InputWithBorderIngredient::new()),
             Box::new(InputWithoutBorderIngredient::new()),
+            Box::new(InputTerminalCursorIngredient::new()),
         ]
     }
 }
