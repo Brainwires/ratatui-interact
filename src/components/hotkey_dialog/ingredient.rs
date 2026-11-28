@@ -1,9 +1,3 @@
-//! Pantry ingredient sample for the hotkey dialog component.
-//!
-//! Provides [`HotkeyDialogIngredient`], a tui-pantry sample that renders the
-//! frame-based [`super::HotkeyDialog`] widget into a raw buffer and delegates
-//! keyboard/mouse input to the component's free handler functions.
-
 use super::{
     HotkeyCategory, HotkeyDialogState, HotkeyDialogStyle, HotkeyEntryData, HotkeyProvider,
     handle_hotkey_dialog_key, handle_hotkey_dialog_mouse, render_hotkey_dialog,
@@ -16,7 +10,6 @@ use ratatui::layout::{Position, Rect};
 use std::cell::RefCell;
 use tui_pantry::{Ingredient, PropInfo};
 
-/// Sample hotkey category enum used by the dialog ingredient.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum SampleCategory {
     #[default]
@@ -63,7 +56,6 @@ impl HotkeyCategory for SampleCategory {
     }
 }
 
-/// Sample provider with a fixed set of hotkey entries per category.
 struct SampleProvider;
 
 impl HotkeyProvider for SampleProvider {
@@ -108,10 +100,6 @@ impl HotkeyProvider for SampleProvider {
     }
 }
 
-/// Sample pantry ingredient rendering the hotkey dialog.
-///
-/// All mutable state lives behind [`RefCell`] because the pantry's
-/// `Ingredient::render` takes `&self`.
 pub struct HotkeyDialogIngredient {
     state: RefCell<HotkeyDialogState<SampleCategory>>,
     provider: SampleProvider,
@@ -138,8 +126,6 @@ impl Default for HotkeyDialogIngredient {
     }
 }
 
-/// Render a frame-based widget into a raw buffer by drawing through a
-/// `TestBackend`-backed terminal sized to `area` and copying the cells over.
 fn render_via_frame(area: Rect, buf: &mut Buffer, draw: impl FnOnce(&mut ratatui::Frame)) {
     if area.width == 0 || area.height == 0 {
         return;

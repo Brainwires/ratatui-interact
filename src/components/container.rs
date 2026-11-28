@@ -730,8 +730,6 @@ pub mod ingredient {
     use std::cell::RefCell;
     use tui_pantry::{Ingredient, PropInfo};
 
-    /// Render a frame-based component into `buf` by drawing through a
-    /// TestBackend-backed terminal sized to `area`, then copying the cells over.
     fn render_via_frame(area: Rect, buf: &mut Buffer, draw: impl FnOnce(&mut ratatui::Frame)) {
         if area.width == 0 || area.height == 0 {
             return;

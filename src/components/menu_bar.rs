@@ -1914,8 +1914,6 @@ pub mod ingredient {
     use std::cell::RefCell;
     use tui_pantry::{Ingredient, PropInfo};
 
-    /// Render a frame-based component into a `Buffer` by drawing it through a
-    /// `TestBackend`-backed `Terminal` and copying the cells into `buf` at `area`.
     fn render_via_frame(area: Rect, buf: &mut Buffer, draw: impl FnOnce(&mut ratatui::Frame)) {
         if area.width == 0 || area.height == 0 {
             return;
@@ -1931,7 +1929,6 @@ pub mod ingredient {
         }
     }
 
-    /// Translate a rect rendered in a (0, 0)-based screen to absolute terminal coords.
     fn offset_rect(rect: Rect, ox: u16, oy: u16) -> Rect {
         Rect::new(rect.x + ox, rect.y + oy, rect.width, rect.height)
     }

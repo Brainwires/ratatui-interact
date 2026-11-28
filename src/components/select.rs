@@ -1114,9 +1114,6 @@ pub mod ingredient {
         }
     }
 
-    /// Hand-draw the open dropdown list into the buffer below the select box,
-    /// mirroring `Select::render_dropdown` (which needs a `Frame`), and return
-    /// the click region of each visible option.
     fn render_dropdown_to_buffer(
         options: &[&'static str],
         state: &SelectState,
