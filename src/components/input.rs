@@ -742,7 +742,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{Input, InputState};
     use crate::events::is_left_click;

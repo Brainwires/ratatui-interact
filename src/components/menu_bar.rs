@@ -1899,7 +1899,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{
         Menu, MenuBar, MenuBarClickTarget, MenuBarItem, MenuBarState, MenuBarStyle,
@@ -2090,7 +2090,7 @@ pub mod ingredient {
         vec![Box::new(MenuBarIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};

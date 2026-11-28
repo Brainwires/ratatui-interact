@@ -265,7 +265,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{Progress, ProgressStyle};
     use ratatui::buffer::Buffer;
@@ -354,7 +354,7 @@ pub mod ingredient {
         vec![Box::new(ProgressIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
 

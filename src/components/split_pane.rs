@@ -718,7 +718,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{
         handle_split_pane_key, handle_split_pane_mouse, Orientation, SplitPane, SplitPaneAction,
@@ -874,7 +874,7 @@ pub mod ingredient {
         vec![Box::new(SplitPaneIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};

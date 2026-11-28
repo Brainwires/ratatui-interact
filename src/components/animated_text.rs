@@ -819,7 +819,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{AnimatedText, AnimatedTextState, AnimatedTextStyle};
     use ratatui::buffer::Buffer;
@@ -913,7 +913,7 @@ pub mod ingredient {
         vec![Box::new(AnimatedTextIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use std::time::{Duration, Instant};

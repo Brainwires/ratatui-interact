@@ -2122,7 +2122,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{TextArea, TextAreaAction, TextAreaState, WrapMode};
     use crate::components::context_menu::is_context_menu_trigger;
@@ -2293,7 +2293,7 @@ pub mod ingredient {
         vec![Box::new(TextAreaIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};

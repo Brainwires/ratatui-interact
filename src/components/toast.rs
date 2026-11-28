@@ -469,7 +469,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{Toast, ToastStyle};
     use ratatui::buffer::Buffer;
@@ -556,7 +556,7 @@ pub mod ingredient {
         ]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
 

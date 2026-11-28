@@ -1010,7 +1010,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{
         handle_breadcrumb_key, handle_breadcrumb_mouse, Breadcrumb, BreadcrumbAction,
@@ -1138,7 +1138,7 @@ pub mod ingredient {
         vec![Box::new(BreadcrumbIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};

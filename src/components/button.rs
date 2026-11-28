@@ -719,7 +719,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{Button, ButtonAction, ButtonState, ButtonStyle, ButtonVariant};
     use crate::events::is_left_click;
@@ -861,7 +861,7 @@ pub mod ingredient {
         ]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};

@@ -95,5 +95,5 @@ pub use style::HotkeyDialogStyle;
 pub use traits::{HotkeyCategory, HotkeyEntryData, HotkeyProvider};
 pub use widget::{HotkeyDialog, render_hotkey_dialog};
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient;

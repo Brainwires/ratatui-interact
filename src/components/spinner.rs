@@ -644,7 +644,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{Spinner, SpinnerFrames, SpinnerState, SpinnerStyle};
     use ratatui::buffer::Buffer;
@@ -738,7 +738,7 @@ pub mod ingredient {
         vec![Box::new(SpinnerIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
 

@@ -492,7 +492,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{MousePointer, MousePointerState, MousePointerStyle};
     use ratatui::buffer::Buffer;
@@ -614,7 +614,7 @@ pub mod ingredient {
         vec![Box::new(MousePointerIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};

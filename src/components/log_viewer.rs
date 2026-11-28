@@ -804,7 +804,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{LogViewer, LogViewerState};
     use crate::events::{get_scroll, is_left_click};
@@ -992,7 +992,7 @@ pub mod ingredient {
         vec![Box::new(LogViewerIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
 

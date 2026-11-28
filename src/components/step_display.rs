@@ -772,7 +772,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{Step, StepDisplay, StepDisplayState, StepStatus};
     use crate::events::is_left_click;
@@ -886,7 +886,7 @@ pub mod ingredient {
         vec![Box::new(StepDisplayIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
 

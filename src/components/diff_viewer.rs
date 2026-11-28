@@ -1930,7 +1930,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{
         handle_diff_viewer_key, handle_diff_viewer_mouse, DiffData, DiffViewMode, DiffViewer,
@@ -2095,7 +2095,7 @@ pub mod ingredient {
         ]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
 

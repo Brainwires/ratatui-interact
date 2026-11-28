@@ -718,7 +718,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{DialogConfig, DialogState, PopupDialog};
     use crate::events::is_left_click;
@@ -879,7 +879,7 @@ pub mod ingredient {
         vec![Box::new(PopupDialogIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};

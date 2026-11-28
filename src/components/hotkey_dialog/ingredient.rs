@@ -256,7 +256,7 @@ pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
     vec![Box::new(HotkeyDialogIngredient::new())]
 }
 
-#[cfg(all(test, feature = "pantry"))]
+#[cfg(all(test, feature = "tui-pantry"))]
 mod tests {
     use super::*;
     use ratatui::crossterm::event::{MouseButton, MouseEventKind};

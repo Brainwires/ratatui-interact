@@ -745,7 +745,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{
         handle_scrollable_content_key, handle_scrollable_content_mouse, ScrollableContent,
@@ -865,7 +865,7 @@ pub mod ingredient {
         vec![Box::new(ScrollableContentIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
 

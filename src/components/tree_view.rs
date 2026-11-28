@@ -805,7 +805,7 @@ mod tests {
     }
 }
 
-#[cfg(feature = "pantry")]
+#[cfg(feature = "tui-pantry")]
 pub mod ingredient {
     use super::{get_selected_id, TreeNode, TreeStyle, TreeView, TreeViewState};
     use crate::events::is_left_click;
@@ -958,7 +958,7 @@ pub mod ingredient {
         vec![Box::new(TreeViewIngredient::new())]
     }
 
-    #[cfg(all(test, feature = "pantry"))]
+    #[cfg(all(test, feature = "tui-pantry"))]
     mod tests {
         use super::*;
         use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};

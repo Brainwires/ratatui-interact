@@ -51,7 +51,7 @@ clipboard = ["dep:arboard"]
 # Enable serde serialization/deserialization for themes
 theme-serde = ["dep:serde", "ratatui/serde"]
 # For tui pantry component gallery
-pantry = ["dep:tui-pantry"]
+tui-pantry = ["dep:tui-pantry"]
 
 [[example]]
 name = "explorer_log_demo"
