@@ -73,7 +73,7 @@ impl App {
 
         // Initialize log viewer with startup messages
         let log_content = vec![
-            format!("[INFO] File Inspector started"),
+            "[INFO] File Inspector started".to_string(),
             format!("[INFO] Current directory: {}", current_dir.display()),
             format!("[INFO] {} entries loaded", explorer.entries.len()),
             String::new(),
@@ -155,14 +155,14 @@ impl App {
                 self.explorer.cursor_down();
             }
             KeyCode::Enter => {
-                if let Some(entry) = self.explorer.current_entry() {
-                    if entry.is_dir() {
-                        let path = entry.path.clone();
-                        let name = entry.name.clone();
-                        self.explorer.enter_directory(path);
-                        self.log_action(&format!("[INFO] Entered: {}", name));
-                        self.toast.push_auto(format!("Entering: {}", name), 2000);
-                    }
+                if let Some(entry) = self.explorer.current_entry()
+                    && entry.is_dir()
+                {
+                    let path = entry.path.clone();
+                    let name = entry.name.clone();
+                    self.explorer.enter_directory(path);
+                    self.log_action(&format!("[INFO] Entered: {}", name));
+                    self.toast.push_auto(format!("Entering: {}", name), 2000);
                 }
             }
             KeyCode::Backspace => {
@@ -349,10 +349,8 @@ fn main() -> io::Result<()> {
                 Event::Key(key) => {
                     app.handle_key(key);
                 }
-                Event::Mouse(mouse) => {
-                    if is_left_click(&mouse) {
-                        app.handle_click(mouse.column, mouse.row);
-                    }
+                Event::Mouse(mouse) if is_left_click(&mouse) => {
+                    app.handle_click(mouse.column, mouse.row);
                 }
                 _ => {}
             }

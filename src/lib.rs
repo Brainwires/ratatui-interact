@@ -1,4 +1,4 @@
-//! # TUI Extension
+//! # ratatui-interact
 //!
 //! Reusable UI components extending ratatui with focus management and mouse support.
 //!
@@ -151,6 +151,12 @@
 //! }
 //! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+#[doc = include_str!("../README.md")]
+#[cfg(doctest)]
+pub struct ReadmeDoctests;
+
 pub mod components;
 pub mod events;
 pub mod state;
@@ -193,8 +199,8 @@ pub mod prelude {
 
     // Navigation Components
     pub use crate::components::{
-        EntryType, FileEntry, FileExplorer, FileExplorerState, FileExplorerStyle, ListPicker,
-        ListPickerState, ListPickerStyle, key_hints_footer,
+        EntryType, FileEntry, FileExplorer, FileExplorerState, FileExplorerStyle, FooterBuilder,
+        ListPicker, ListPickerState, ListPickerStyle, key_hints_footer,
     };
 
     // Tree Components

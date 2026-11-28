@@ -117,17 +117,17 @@ fn main() -> io::Result<()> {
         terminal.draw(|f| ui(f, &mut app))?;
 
         // Poll with timeout for animation
-        if event::poll(Duration::from_millis(50))? {
-            if let Event::Key(key) = event::read()? {
-                if is_close_key(&key) || key.code == KeyCode::Char('q') {
-                    app.should_quit = true;
-                } else if key.code == KeyCode::Char(' ') {
-                    app.toggle_running();
-                } else if key.code == KeyCode::Up || key.code == KeyCode::Char('k') {
-                    app.select_prev();
-                } else if key.code == KeyCode::Down || key.code == KeyCode::Char('j') {
-                    app.select_next();
-                }
+        if event::poll(Duration::from_millis(50))?
+            && let Event::Key(key) = event::read()?
+        {
+            if is_close_key(&key) || key.code == KeyCode::Char('q') {
+                app.should_quit = true;
+            } else if key.code == KeyCode::Char(' ') {
+                app.toggle_running();
+            } else if key.code == KeyCode::Up || key.code == KeyCode::Char('k') {
+                app.select_prev();
+            } else if key.code == KeyCode::Down || key.code == KeyCode::Char('j') {
+                app.select_next();
             }
         }
 
@@ -213,7 +213,7 @@ fn ui(f: &mut Frame, app: &mut App) {
 
 fn render_spinners(f: &mut Frame, app: &mut App, area: Rect) {
     // Split into rows of 3 spinners each
-    let rows_count = (SPINNER_TYPES.len() + 2) / 3;
+    let rows_count = SPINNER_TYPES.len().div_ceil(3);
     let row_constraints: Vec<Constraint> = (0..rows_count)
         .map(|_| Constraint::Length(3))
         .chain(std::iter::once(Constraint::Min(0)))
