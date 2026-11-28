@@ -751,31 +751,33 @@ pub mod ingredient {
     use ratatui::layout::{Constraint, Layout, Position, Rect};
     use tui_pantry::{Ingredient, PropInfo};
 
-    pub struct InputIngredient {
+    pub struct InputWithBorderIngredient {
         state: InputState,
+        pub props: [PropInfo; 3],
     }
 
-    impl InputIngredient {
+    impl InputWithBorderIngredient {
         pub fn new() -> Self {
             Self {
                 state: InputState::new("Type something..."),
+                props: props(),
             }
         }
     }
 
-    impl Default for InputIngredient {
+    impl Default for InputWithBorderIngredient {
         fn default() -> Self {
             Self::new()
         }
     }
 
-    impl Ingredient for InputIngredient {
+    impl Ingredient for InputWithBorderIngredient {
         fn group(&self) -> &str {
-            "Interactive"
+            "Input"
         }
 
         fn name(&self) -> &str {
-            "Input"
+            "With border"
         }
 
         fn source(&self) -> &str {
@@ -787,23 +789,7 @@ pub mod ingredient {
         }
 
         fn props(&self) -> &[PropInfo] {
-            &[
-                PropInfo {
-                    name: "text",
-                    ty: "&str",
-                    description: "Initial text content",
-                },
-                PropInfo {
-                    name: "label",
-                    ty: "&str",
-                    description: "Border label",
-                },
-                PropInfo {
-                    name: "placeholder",
-                    ty: "&str",
-                    description: "Placeholder text",
-                },
-            ]
+            &self.props
         }
 
         fn render(&self, area: Rect, buf: &mut Buffer) {
@@ -861,7 +847,127 @@ pub mod ingredient {
         }
     }
 
+    pub struct InputWithoutBorderIngredient {
+        state: InputState,
+        pub props: [PropInfo; 3],
+    }
+
+    impl InputWithoutBorderIngredient {
+        pub fn new() -> Self {
+            Self {
+                state: InputState::new("Type something..."),
+                props: props(),
+            }
+        }
+    }
+
+    impl Default for InputWithoutBorderIngredient {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Ingredient for InputWithoutBorderIngredient {
+        fn group(&self) -> &str {
+            "Input"
+        }
+
+        fn name(&self) -> &str {
+            "With border"
+        }
+
+        fn source(&self) -> &str {
+            "ratatui_interact::components::input"
+        }
+
+        fn description(&self) -> &str {
+            "Single-line text input with cursor movement, editing, label and placeholder support"
+        }
+
+        fn props(&self) -> &[PropInfo] {
+            &self.props
+        }
+
+        fn render(&self, area: Rect, buf: &mut Buffer) {
+            let [one_row, _rest] = area.layout(&Layout::vertical([
+                Constraint::Length(3),
+                Constraint::Min(0),
+            ]));
+            Input::new(&self.state)
+                .label("Input")
+                .placeholder("Type something...")
+                .with_border(false)
+                .render_stateful(one_row, buf);
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn handle_key(&mut self, code: KeyCode) -> bool {
+            match code {
+                KeyCode::Char(c) => {
+                    self.state.insert_char(c);
+                    true
+                }
+                KeyCode::Backspace => {
+                    self.state.delete_char_backward();
+                    true
+                }
+                KeyCode::Left => {
+                    self.state.move_left();
+                    true
+                }
+                KeyCode::Right => {
+                    self.state.move_right();
+                    true
+                }
+                KeyCode::Home => {
+                    self.state.move_home();
+                    true
+                }
+                KeyCode::End => {
+                    self.state.move_end();
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> bool {
+            if is_left_click(&event) && area.contains(Position::new(event.column, event.row)) {
+                self.state.focused = true;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    fn props() -> [PropInfo; 3] {
+        [
+            PropInfo {
+                name: "text",
+                ty: "&str",
+                description: "Initial text content",
+            },
+            PropInfo {
+                name: "label",
+                ty: "&str",
+                description: "Border label",
+            },
+            PropInfo {
+                name: "placeholder",
+                ty: "&str",
+                description: "Placeholder text",
+            },
+        ]
+    }
+
     pub fn ingredients() -> Vec<Box<dyn Ingredient>> {
-        vec![Box::new(InputIngredient::new())]
+        vec![
+            Box::new(InputWithBorderIngredient::new()),
+            Box::new(InputWithoutBorderIngredient::new()),
+        ]
     }
 }
