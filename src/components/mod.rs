@@ -51,6 +51,7 @@ pub mod button;
 pub mod checkbox;
 pub mod container;
 pub mod context_menu;
+pub mod cursor;
 pub mod diff_viewer;
 pub mod file_explorer;
 pub mod hotkey_dialog;
@@ -142,9 +143,10 @@ pub use tab_view::{
     Tab, TabPosition, TabView, TabViewAction, TabViewState, TabViewStyle, handle_tab_view_key,
     handle_tab_view_key_with_tabs, handle_tab_view_mouse,
 };
+pub use cursor::CursorMode;
 pub use textarea::{
-    CursorMode, ScrollMode, TabConfig, TextArea, TextAreaAction, TextAreaRender, TextAreaState,
-    TextAreaStyle, WrapMode,
+    ScrollMode, TabConfig, TextArea, TextAreaAction, TextAreaRender, TextAreaState, TextAreaStyle,
+    WrapMode,
 };
 pub use toast::{Toast, ToastState, ToastStyle};
 pub use toast_stack::{

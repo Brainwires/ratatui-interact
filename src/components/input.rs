@@ -23,7 +23,9 @@
 //! assert_eq!(state.text, "Hello !");
 //! ```
 
+use super::cursor::CursorMode;
 use crate::traits::{ClickRegion, FocusId};
+use ratatui::prelude::*;
 use ratatui::widgets::Widget;
 use ratatui::{
     buffer::Buffer,
@@ -378,6 +380,8 @@ pub struct InputStyle {
     pub cursor_fg: Color,
     /// Placeholder text color.
     pub placeholder_fg: Color,
+    /// Cursor rendering mode.
+    pub cursor_mode: CursorMode,
 }
 
 impl Default for InputStyle {
@@ -389,6 +393,7 @@ impl Default for InputStyle {
             text_fg: Color::White,
             cursor_fg: Color::Yellow,
             placeholder_fg: Color::DarkGray,
+            cursor_mode: CursorMode::Block,
         }
     }
 }
@@ -423,6 +428,12 @@ impl InputStyle {
         self.placeholder_fg = color;
         self
     }
+
+    /// Set the cursor rendering mode.
+    pub fn cursor_mode(mut self, mode: CursorMode) -> Self {
+        self.cursor_mode = mode;
+        self
+    }
 }
 
 impl From<&crate::theme::Theme> for InputStyle {
@@ -435,6 +446,7 @@ impl From<&crate::theme::Theme> for InputStyle {
             text_fg: p.text,
             cursor_fg: p.primary,
             placeholder_fg: p.text_placeholder,
+            cursor_mode: CursorMode::Terminal,
         }
     }
 }
@@ -531,23 +543,31 @@ impl<'a> Input<'a> {
             area
         };
 
+        let mut cursor_position: Option<Position> = None;
+
         // Build display text with cursor indicator
         let display_line = if self.state.text.is_empty() {
-            if let Some(placeholder) = self.placeholder {
-                Line::from(Span::styled(
+            match (self.state.focused, self.style.cursor_mode, self.placeholder) {
+                (true, CursorMode::Block, _) => {
+                    cursor_position = calculate_cursor_screen_position(inner_area, 0, 0);
+                    Line::from("")
+                }
+                (true, CursorMode::Terminal, _) => {
+                    Line::from(Span::styled("│", Style::default().fg(self.style.cursor_fg)))
+                }
+                (_, _, Some(placeholder)) => Line::from(Span::styled(
                     placeholder,
                     Style::default().fg(self.style.placeholder_fg),
-                ))
-            } else if self.state.focused {
-                // Show cursor even when empty
-                Line::from(Span::styled("│", Style::default().fg(self.style.cursor_fg)))
-            } else {
-                Line::from("")
+                )),
+                (_, _, _) => Line::from(""),
             }
         } else {
             // Render a window of the text around the cursor so that it stays
             // visible in long input.
-            let cursor_width = usize::from(self.state.focused);
+            let cursor_width = match (self.state.focused, self.style.cursor_mode) {
+                (true, CursorMode::Terminal) => 1,
+                _ => 0,
+            };
             let offset = self
                 .state
                 .visible_scroll_offset(inner_area.width as usize, cursor_width);
@@ -555,12 +575,22 @@ impl<'a> Input<'a> {
             let before = &self.state.text_before_cursor()[start..];
             let after = self.state.text_after_cursor();
 
+            if self.state.focused {
+                let chars: Vec<char> = self.state.text.chars().collect();
+                let cursor = self.state.cursor_pos.min(chars.len());
+                let col: usize = chars[offset..cursor]
+                    .iter()
+                    .map(|c| c.width().unwrap_or(0))
+                    .sum();
+                cursor_position = calculate_cursor_screen_position(inner_area, col as u16, 0);
+            }
+
             let mut spans = vec![Span::styled(
                 before.to_string(),
                 Style::default().fg(self.style.text_fg),
             )];
 
-            if self.state.focused {
+            if self.state.focused && self.style.cursor_mode == CursorMode::Terminal {
                 spans.push(Span::styled("│", Style::default().fg(self.style.cursor_fg)));
             }
 
@@ -579,7 +609,31 @@ impl<'a> Input<'a> {
         }
         paragraph.render(inner_area, buf);
 
+        // Render the cursor
+        {
+            if self.style.cursor_mode == CursorMode::Block
+                && let Some(cursor_position) = cursor_position
+                && buf.area.contains(cursor_position)
+            {
+                buf[cursor_position].set_style(
+                    Style::default()
+                        .fg(self.style.cursor_fg)
+                        .bg(self.style.text_fg),
+                );
+            }
+        }
+
         ClickRegion::new(area, InputAction::Focus)
+    }
+}
+
+fn calculate_cursor_screen_position(inner: Rect, col: u16, row: u16) -> Option<Position> {
+    let cx = (inner.x).saturating_add(col);
+    let cy = (inner.y).saturating_add(row);
+    if cx < inner.right() && cy < inner.bottom() {
+        Some(Position::new(cx, cy))
+    } else {
+        None
     }
 }
 
@@ -591,7 +645,11 @@ mod tests {
     fn render_to_string(st: &InputState, width: u16) -> String {
         let mut term = Terminal::new(TestBackend::new(width, 3)).unwrap();
         term.draw(|f| {
-            Input::new(st).render_stateful(f, f.area());
+            // Pin Block mode: the default style now uses the terminal cursor,
+            // which draws no `│` glyph into the buffer.
+            Input::new(st)
+                .style(InputStyle::default().cursor_mode(CursorMode::Block))
+                .render_stateful(f.area(), f.buffer_mut());
         })
         .unwrap();
         let buf = term.backend().buffer();
@@ -840,7 +898,7 @@ mod tests {
 
 #[cfg(feature = "tui-pantry")]
 pub mod ingredient {
-    use super::{Input, InputState};
+    use super::{Input, InputState, InputStyle};
     use crate::events::is_left_click;
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::{KeyCode, MouseEvent};
@@ -989,10 +1047,12 @@ pub mod ingredient {
                 Constraint::Length(3),
                 Constraint::Min(0),
             ]));
+            let style = InputStyle::default();
             Input::new(&self.state)
                 .label("Input")
                 .placeholder("Type something...")
                 .with_border(false)
+                .style(style.clone())
                 .render_stateful(one_row, buf);
         }
 

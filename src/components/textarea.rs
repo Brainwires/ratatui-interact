@@ -115,15 +115,7 @@ pub enum WrapMode {
     Soft,
 }
 
-/// Cursor rendering mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CursorMode {
-    /// Render block cursor via inverted spans (no blinking).
-    #[default]
-    Block,
-    /// Return screen coordinates for `Frame::set_cursor_position()` (blinking).
-    Terminal,
-}
+pub use super::cursor::CursorMode;
 
 /// Scroll tracking mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1540,7 +1532,7 @@ mod tests {
             pos = TextArea::new()
                 .wrap_mode(wrap)
                 .style(TextAreaStyle::default().cursor_mode(CursorMode::Terminal))
-                .render_stateful(f, f.area(), st)
+                .render_stateful(f.area(), f.buffer_mut(), st)
                 .cursor_position;
         })
         .unwrap();
